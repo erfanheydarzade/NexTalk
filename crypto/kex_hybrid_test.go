@@ -273,6 +273,30 @@ func TestOldEpochReplayDoesNotPoisonCurrentRatchet(t *testing.T) {
 	}
 }
 
+func TestDecryptEnforcesTotalSkippedCacheAcrossEpochs(t *testing.T) {
+	sender, receiver, _ := newEpochRatchetTestPair(t)
+	receiver.SkippedMessages = make(map[string][]byte, maxSkippedKeys)
+	for i := 0; i < maxSkippedKeys; i++ {
+		receiver.SkippedMessages[string(rune(i+1))] = []byte{byte(i)}
+	}
+
+	if _, err := sender.Encrypt("sender", []byte("first new-epoch message")); err != nil {
+		t.Fatal(err)
+	}
+	second, err := sender.Encrypt("sender", []byte("second new-epoch message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := snapshotReceiveState(receiver)
+	if _, _, err := receiver.Decrypt(second); err == nil {
+		t.Fatal("expected total skipped-key cache bound to reject cross-epoch derivation")
+	}
+	if after := snapshotReceiveState(receiver); !reflect.DeepEqual(after, before) {
+		t.Fatalf("receive state changed after cross-epoch cache-cap rejection:\nbefore: %#v\nafter:  %#v", before, after)
+	}
+}
+
 func TestSkipMessageKeysEnforcesTotalCacheBoundBeforeMutation(t *testing.T) {
 	sp := &SecurePeer{
 		RecvCk:          bytes.Repeat([]byte{0x41}, 32),
