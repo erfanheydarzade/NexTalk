@@ -35,7 +35,6 @@ jobs:
 
       - name: gofmt check
         run: |
-          gofmt -d crypto/kex_hybrid_test.go
           fmt_out="$(gofmt -l .)"
           if [ -n "$fmt_out" ]; then
             echo "The following files are not gofmt-formatted:"
