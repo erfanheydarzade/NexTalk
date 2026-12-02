@@ -46,7 +46,7 @@ permissions:
 jobs:
   extensions:
     name: Build relay extensions (.ntx)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -101,7 +101,7 @@ jobs:
 
   client:
     name: Build nextalk.wasm + browser tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: extensions
     steps:
       - uses: actions/checkout@v4
