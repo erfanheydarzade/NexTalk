@@ -2,9 +2,9 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"encoding/base64"
 	"errors"
-	"crypto/hmac"
 	"reflect"
 	"testing"
 
