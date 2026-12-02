@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"crypto/hmac"
 	"reflect"
 	"testing"
 
 	"github.com/erfanheydarzade/nanopack"
+	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/sha3"
-	"crypto/hmac"
 )
 
 type receiveStateSnapshot struct {
@@ -18,7 +19,6 @@ type receiveStateSnapshot struct {
 	RecvCk         []byte
 	RecvNonce      int
 	Skipped        map[string][]byte
-	Retired        [][]byte
 	Pending        bool
 }
 
@@ -28,7 +28,6 @@ func snapshotReceiveState(sp *SecurePeer) receiveStateSnapshot {
 		RootKey:        append([]byte(nil), sp.RootKey...),
 		RecvCk:         append([]byte(nil), sp.RecvCk...),
 		RecvNonce:      sp.RecvNonce,
-		Retired:        make([][]byte, len(sp.RetiredRemoteDh)),
 		Pending:        sp.pendingDhRatchet,
 	}
 	if sp.SkippedMessages != nil {
@@ -36,9 +35,6 @@ func snapshotReceiveState(sp *SecurePeer) receiveStateSnapshot {
 		for k, v := range sp.SkippedMessages {
 			s.Skipped[k] = append([]byte(nil), v...)
 		}
-	}
-	for i, key := range sp.RetiredRemoteDh {
-		s.Retired[i] = append([]byte(nil), key...)
 	}
 	return s
 }
@@ -186,23 +182,95 @@ func TestDecryptRetainsCachedSkippedKeyWhenAEADFails(t *testing.T) {
 	}
 }
 
-func TestDecryptRejectsRetiredEpochWithoutMutation(t *testing.T) {
-	_, receiver := newRatchetTestPair()
-	retired := bytes.Repeat([]byte{0x19}, 32)
-	receiver.RetiredRemoteDh = [][]byte{append([]byte(nil), retired...)}
-	msg := &SecureMessage{
-		SenderID:   "sender",
-		RatchetKey: retired,
-		Nonce:      0,
-		Ciphertext: []byte("not relevant; epoch must be rejected first"),
+func newEpochRatchetTestPair(t *testing.T) (*SecurePeer, *SecurePeer, []byte) {
+	t.Helper()
+	root := bytes.Repeat([]byte{0x61}, 32)
+	chain := bytes.Repeat([]byte{0x31}, 32)
+	hmacKey := bytes.Repeat([]byte{0x72}, 32)
+	oldDh := bytes.Repeat([]byte{0x53}, 32)
+	receiverPrivate := bytes.Repeat([]byte{0x27}, 32)
+	remotePrivate := bytes.Repeat([]byte{0x39}, 32)
+	remotePublic, err := curve25519.X25519(remotePrivate, curve25519.Basepoint)
+	if err != nil {
+		t.Fatal(err)
 	}
-	wire := encodeAuthenticatedTestFrame(t, msg, receiver.HmacKey)
+	receiver := &SecurePeer{
+		DhPrivate:      receiverPrivate,
+		RootKey:        root,
+		RecvCk:         chain,
+		RemoteDhPublic: oldDh,
+		HmacKey:        hmacKey,
+	}
+	_, newSendChain, err := receiver.deriveReceiveRatchet(remotePublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &SecurePeer{
+		SendCk:   newSendChain,
+		DhPublic: remotePublic,
+		HmacKey:  append([]byte(nil), hmacKey...),
+	}
+	return sender, receiver, oldDh
+}
+
+func TestDecryptFailedNewEpochAEADDoesNotMutateReceiveState(t *testing.T) {
+	sender, receiver, _ := newEpochRatchetTestPair(t)
+	wire, err := sender.Encrypt("sender", []byte("new epoch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire = tamperAEADKeepHMACValid(t, wire, sender.HmacKey)
 	before := snapshotReceiveState(receiver)
-	if _, _, err := receiver.Decrypt(wire); !errors.Is(err, ErrReplay) {
-		t.Fatalf("expected ErrReplay, got %v", err)
+	if _, _, err := receiver.Decrypt(wire); err == nil {
+		t.Fatal("expected new-epoch AEAD authentication failure")
 	}
 	if after := snapshotReceiveState(receiver); !reflect.DeepEqual(after, before) {
-		t.Fatalf("receive state changed after retired-epoch replay:\nbefore: %#v\nafter:  %#v", before, after)
+		t.Fatalf("receive state changed after failed new-epoch AEAD:\nbefore: %#v\nafter:  %#v", before, after)
+	}
+}
+
+func TestOldEpochReplayDoesNotPoisonCurrentRatchet(t *testing.T) {
+	newSender, receiver, oldDh := newEpochRatchetTestPair(t)
+	oldChain := bytes.Repeat([]byte{0x31}, 32)
+	oldSender := &SecurePeer{
+		SendCk:   append([]byte(nil), oldChain...),
+		DhPublic: append([]byte(nil), oldDh...),
+		HmacKey:  append([]byte(nil), receiver.HmacKey...),
+	}
+	oldFrame, err := oldSender.Encrypt("sender", []byte("old epoch message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := receiver.Decrypt(oldFrame); err != nil {
+		t.Fatalf("initial old-epoch frame should decrypt: %v", err)
+	}
+
+	newFrame, err := newSender.Encrypt("sender", []byte("new epoch message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, plaintext, err := receiver.Decrypt(newFrame); err != nil {
+		t.Fatalf("new epoch frame should decrypt: %v", err)
+	} else if !bytes.Equal(plaintext, []byte("new epoch message")) {
+		t.Fatalf("unexpected plaintext %q", plaintext)
+	}
+
+	before := snapshotReceiveState(receiver)
+	if _, _, err := receiver.Decrypt(oldFrame); err == nil {
+		t.Fatal("replayed old-epoch frame should be rejected")
+	}
+	if after := snapshotReceiveState(receiver); !reflect.DeepEqual(after, before) {
+		t.Fatalf("old-epoch replay changed current receive state:\nbefore: %#v\nafter:  %#v", before, after)
+	}
+
+	nextFrame, err := newSender.Encrypt("sender", []byte("next new epoch message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, plaintext, err := receiver.Decrypt(nextFrame); err != nil {
+		t.Fatalf("current epoch should remain usable after replay rejection: %v", err)
+	} else if !bytes.Equal(plaintext, []byte("next new epoch message")) {
+		t.Fatalf("unexpected plaintext %q", plaintext)
 	}
 }
 
