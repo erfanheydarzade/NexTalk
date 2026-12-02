@@ -33,7 +33,11 @@ var ErrReplay = errors.New("replay attack or message too old")
 
 var lowSecurity = false
 
-const maxSkip = 1000
+const (
+	maxSkip = 1000
+	maxSkippedKeys = 2000
+	maxRetiredDh = 32
+)
 
 // keyLabel returns a short hex prefix for easy visual identification.
 func keyLabel(key []byte) string {
@@ -104,6 +108,7 @@ type SecurePeer struct {
 	RecvNonce int `json:"recvNonce"`
 
 	SkippedMessages map[string][]byte `json:"skippedMessages"`
+	RetiredRemoteDh [][]byte `json:"retiredRemoteDh,omitempty"`
 
 	AmInitiator bool `json:"amInitiator"`
 
@@ -376,16 +381,24 @@ func (sp *SecurePeer) Handshake(
 
 // SkipMessageKeys advances the receive ratchet up to a target message index.
 func (sp *SecurePeer) SkipMessageKeys(untilMsgNumber int) error {
-	if sp.RecvNonce+maxSkip < untilMsgNumber {
+	if untilMsgNumber < sp.RecvNonce {
+		return fmt.Errorf("target message number %d precedes receive nonce %d", untilMsgNumber, sp.RecvNonce)
+	}
+	gap := untilMsgNumber - sp.RecvNonce
+	if gap > maxSkip {
 		return fmt.Errorf("too many skipped messages")
+	}
+	if len(sp.SkippedMessages)+gap > maxSkippedKeys {
+		return fmt.Errorf("skipped-key cache full")
+	}
+	if gap == 0 {
+		return nil
 	}
 
 	remoteDhStr := base64.StdEncoding.EncodeToString(sp.RemoteDhPublic)
-
 	if sp.SkippedMessages == nil {
 		sp.SkippedMessages = make(map[string][]byte)
 	}
-
 	for sp.RecvNonce < untilMsgNumber {
 		nextCk, mk := RatchetStep(sp.RecvCk)
 		sp.RecvCk = nextCk
@@ -395,21 +408,52 @@ func (sp *SecurePeer) SkipMessageKeys(untilMsgNumber int) error {
 	return nil
 }
 
-// DhRatchet updates the receive-side Diffie-Hellman state.
-func (sp *SecurePeer) DhRatchet(remoteKey []byte) {
-	sp.RemoteDhPublic = remoteKey
-
-	dhShared, _ := curve25519.X25519(sp.DhPrivate, sp.RemoteDhPublic)
-
+// deriveReceiveRatchet computes the next receive epoch without mutating sp.
+func (sp *SecurePeer) deriveReceiveRatchet(remoteKey []byte) ([]byte, []byte, error) {
+	dhShared, err := curve25519.X25519(sp.DhPrivate, remoteKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid remote DH key: %w", err)
+	}
 	hkdfReader := hkdf.New(sha256.New, dhShared, sp.RootKey, []byte("ratchet-root"))
 	material := make([]byte, 64)
-	io.ReadFull(hkdfReader, material)
+	if _, err := io.ReadFull(hkdfReader, material); err != nil {
+		return nil, nil, fmt.Errorf("derive receive ratchet: %w", err)
+	}
+	return append([]byte(nil), material[:32]...), append([]byte(nil), material[32:]...), nil
+}
 
-	sp.RootKey = material[:32]
-	sp.RecvCk = material[32:]
+// DhRatchet updates the receive-side Diffie-Hellman state. Invalid peer keys
+// leave the existing state untouched. Decrypt uses the checked derivation
+// directly so it can commit the epoch only after AEAD authentication.
+func (sp *SecurePeer) DhRatchet(remoteKey []byte) {
+	root, recv, err := sp.deriveReceiveRatchet(remoteKey)
+	if err != nil {
+		return
+	}
+	sp.RemoteDhPublic = append([]byte(nil), remoteKey...)
+	sp.RootKey = root
+	sp.RecvCk = recv
 	sp.RecvNonce = 0
-
 	sp.pendingDhRatchet = true
+}
+
+func (sp *SecurePeer) isRetiredDh(key []byte) bool {
+	for _, retired := range sp.RetiredRemoteDh {
+		if bytes.Equal(retired, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *SecurePeer) retireRemoteDh(key []byte) {
+	if len(key) == 0 {
+		return
+	}
+	sp.RetiredRemoteDh = append(sp.RetiredRemoteDh, append([]byte(nil), key...))
+	if len(sp.RetiredRemoteDh) > maxRetiredDh {
+		sp.RetiredRemoteDh = append([][]byte(nil), sp.RetiredRemoteDh[len(sp.RetiredRemoteDh)-maxRetiredDh:]...)
+	}
 }
 
 // maxWireNonce bounds a nonce read off the wire before it is narrowed to
@@ -567,73 +611,108 @@ func (sp *SecurePeer) Decrypt(payloadBytes []byte) (string, []byte, error) {
 		return "", nil, err
 	}
 
-	// Verify HMAC over the tag-free canonical form.
 	canonical, err := secureMessageHmacPayload(msg)
 	if err != nil {
 		return "", nil, fmt.Errorf("encoding canonical payload: %w", err)
 	}
 	mac := hmac.New(sha3.New256, sp.HmacKey)
 	mac.Write(canonical)
-	calculatedTag := mac.Sum(nil)
-
-	if !hmac.Equal(msg.Tag, calculatedTag) {
+	if !hmac.Equal(msg.Tag, mac.Sum(nil)) {
 		return "", nil, fmt.Errorf("invalid authentication tag ❌")
 	}
 
-	// The ratchet counters are ints; msg.Nonce was already bounded by
-	// parseSecureMessage so this narrowing cannot go negative.
 	nonce := int(msg.Nonce)
-
 	if lowSecurity {
 		info := IntToBytes(nonce, 8)
 		h := hkdf.Expand(sha256.New, sp.RecvCk, info)
 		mk := make([]byte, 32)
-		io.ReadFull(h, mk)
-
+		if _, err := io.ReadFull(h, mk); err != nil {
+			return "", nil, fmt.Errorf("derive low-security message key: %w", err)
+		}
 		plaintext, err := sp.DecryptWithKey(mk, nonce, msg.Ciphertext, msg.RatchetKey)
-		return msg.SenderID, plaintext, err
+		if err != nil {
+			return "", nil, err
+		}
+		return msg.SenderID, plaintext, nil
 	}
 
-	// Check skipped-message cache first.
-	skipKeyStr := sp.getSkipKeyStr(base64.StdEncoding.EncodeToString(msg.RatchetKey), nonce)
+	remoteStr := base64.StdEncoding.EncodeToString(msg.RatchetKey)
+	skipKeyStr := sp.getSkipKeyStr(remoteStr, nonce)
+
+	// A cached key is consumed only after its ciphertext authenticates.
 	if mk, exists := sp.SkippedMessages[skipKeyStr]; exists {
-		delete(sp.SkippedMessages, skipKeyStr)
 		plaintext, err := sp.DecryptWithKey(mk, nonce, msg.Ciphertext, msg.RatchetKey)
-		return msg.SenderID, plaintext, err
-	}
-
-	// DH ratchet step if the sender has rotated their key.
-	if sp.RemoteDhPublic == nil || !bytes.Equal(msg.RatchetKey, sp.RemoteDhPublic) {
-		if sp.SkippedMessages == nil {
-			sp.SkippedMessages = make(map[string][]byte)
+		if err != nil {
+			return "", nil, err
 		}
-		sp.DhRatchet(msg.RatchetKey)
+		delete(sp.SkippedMessages, skipKeyStr)
+		return msg.SenderID, plaintext, nil
 	}
 
-	// Reject replays / messages from a past epoch.
-	if nonce < sp.RecvNonce {
-		return "", nil, fmt.Errorf("%w (N=%d, expected >= %d)",
-			ErrReplay, nonce, sp.RecvNonce)
-	}
-
-	// Advance chain key, stashing keys for any gaps (out-of-order delivery).
-	for sp.RecvNonce < nonce {
-		nextCk, mk := RatchetStep(sp.RecvCk)
-		sp.RecvCk = nextCk
-		keyStr := sp.getSkipKeyStr(base64.StdEncoding.EncodeToString(sp.RemoteDhPublic), sp.RecvNonce)
-		if sp.SkippedMessages == nil {
-			sp.SkippedMessages = make(map[string][]byte)
+	newEpoch := sp.RemoteDhPublic == nil || !bytes.Equal(msg.RatchetKey, sp.RemoteDhPublic)
+	var nextRoot, nextRecvCk []byte
+	nextRecvNonce := sp.RecvNonce
+	if newEpoch {
+		if sp.isRetiredDh(msg.RatchetKey) {
+			return "", nil, fmt.Errorf("%w (retired DH epoch)", ErrReplay)
 		}
-		sp.SkippedMessages[keyStr] = mk
-		sp.RecvNonce++
+		nextRoot, nextRecvCk, err = sp.deriveReceiveRatchet(msg.RatchetKey)
+		if err != nil {
+			return "", nil, err
+		}
+		nextRecvNonce = 0
+	} else {
+		nextRoot = sp.RootKey
+		nextRecvCk = sp.RecvCk
 	}
 
-	nextCk, mk := RatchetStep(sp.RecvCk)
-	sp.RecvCk = nextCk
-	sp.RecvNonce++
+	if nonce < nextRecvNonce {
+		return "", nil, fmt.Errorf("%w (N=%d, expected >= %d)", ErrReplay, nonce, nextRecvNonce)
+	}
+	gap := nonce - nextRecvNonce
+	if gap > maxSkip {
+		return "", nil, fmt.Errorf("too many skipped messages (gap %d > %d)", gap, maxSkip)
+	}
+	if len(sp.SkippedMessages)+gap > maxSkippedKeys {
+		return "", nil, fmt.Errorf("skipped-key cache full")
+	}
 
-	plaintext, err := sp.DecryptWithKey(mk, nonce, msg.Ciphertext, msg.RatchetKey)
-	return msg.SenderID, plaintext, err
+	// Derive into local variables. No live ratchet field or cache entry is
+	// changed until the final AEAD authentication succeeds.
+	pending := make(map[string][]byte, gap)
+	workingCk := append([]byte(nil), nextRecvCk...)
+	for n := nextRecvNonce; n < nonce; n++ {
+		nextCk, skippedMk := RatchetStep(workingCk)
+		workingCk = nextCk
+		pending[sp.getSkipKeyStr(remoteStr, n)] = skippedMk
+	}
+	nextCk, messageKey := RatchetStep(workingCk)
+	workingCk = nextCk
+
+	plaintext, err := sp.DecryptWithKey(messageKey, nonce, msg.Ciphertext, msg.RatchetKey)
+	if err != nil {
+		return "", nil, err
+	}
+
+	// Commit atomically with respect to this call: every possible validation
+	// and authentication failure above leaves the original state unchanged.
+	if newEpoch {
+		sp.retireRemoteDh(sp.RemoteDhPublic)
+		sp.RemoteDhPublic = append([]byte(nil), msg.RatchetKey...)
+		sp.RootKey = nextRoot
+		sp.pendingDhRatchet = true
+	}
+	sp.RecvCk = workingCk
+	sp.RecvNonce = nonce + 1
+	if len(pending) > 0 {
+		if sp.SkippedMessages == nil {
+			sp.SkippedMessages = make(map[string][]byte, len(pending))
+		}
+		for key, value := range pending {
+			sp.SkippedMessages[key] = value
+		}
+	}
+	return msg.SenderID, plaintext, nil
 }
 
 // DecryptWithKey performs AEAD decryption using a derived message key.
