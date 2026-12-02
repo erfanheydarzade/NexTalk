@@ -276,7 +276,7 @@ func TestOldEpochReplayDoesNotPoisonCurrentRatchet(t *testing.T) {
 
 func TestSkipMessageKeysEnforcesTotalCacheBoundBeforeMutation(t *testing.T) {
 	sp := &SecurePeer{
-		RecvCk:         bytes.Repeat([]byte{0x41}, 32),
+		RecvCk:          bytes.Repeat([]byte{0x41}, 32),
 		RemoteDhPublic: bytes.Repeat([]byte{0x42}, 32),
 		SkippedMessages: make(map[string][]byte, maxSkippedKeys),
 	}
