@@ -86,6 +86,7 @@ func tamperAEADKeepHMACValid(t *testing.T, wire, hmacKey []byte) []byte {
 	if len(msg.Ciphertext) == 0 {
 		t.Fatal("test frame has empty ciphertext")
 	}
+	msg.Ciphertext = append([]byte(nil), msg.Ciphertext...)
 	msg.Ciphertext[0] ^= 0x80
 	return encodeAuthenticatedTestFrame(t, msg, hmacKey)
 }
