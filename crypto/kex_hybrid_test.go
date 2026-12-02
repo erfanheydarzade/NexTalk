@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"encoding/base64"
-	"errors"
 	"reflect"
 	"testing"
 
