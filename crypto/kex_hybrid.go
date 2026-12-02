@@ -34,7 +34,7 @@ var ErrReplay = errors.New("replay attack or message too old")
 var lowSecurity = false
 
 const (
-	maxSkip = 1000
+	maxSkip        = 1000
 	maxSkippedKeys = 2000
 )
 
