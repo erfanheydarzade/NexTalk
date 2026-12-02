@@ -36,7 +36,6 @@ var lowSecurity = false
 const (
 	maxSkip = 1000
 	maxSkippedKeys = 2000
-	maxRetiredDh = 32
 )
 
 // keyLabel returns a short hex prefix for easy visual identification.
@@ -108,7 +107,6 @@ type SecurePeer struct {
 	RecvNonce int `json:"recvNonce"`
 
 	SkippedMessages map[string][]byte `json:"skippedMessages"`
-	RetiredRemoteDh [][]byte `json:"retiredRemoteDh,omitempty"`
 
 	AmInitiator bool `json:"amInitiator"`
 
@@ -437,25 +435,6 @@ func (sp *SecurePeer) DhRatchet(remoteKey []byte) {
 	sp.pendingDhRatchet = true
 }
 
-func (sp *SecurePeer) isRetiredDh(key []byte) bool {
-	for _, retired := range sp.RetiredRemoteDh {
-		if bytes.Equal(retired, key) {
-			return true
-		}
-	}
-	return false
-}
-
-func (sp *SecurePeer) retireRemoteDh(key []byte) {
-	if len(key) == 0 {
-		return
-	}
-	sp.RetiredRemoteDh = append(sp.RetiredRemoteDh, append([]byte(nil), key...))
-	if len(sp.RetiredRemoteDh) > maxRetiredDh {
-		sp.RetiredRemoteDh = append([][]byte(nil), sp.RetiredRemoteDh[len(sp.RetiredRemoteDh)-maxRetiredDh:]...)
-	}
-}
-
 // maxWireNonce bounds a nonce read off the wire before it is narrowed to
 // the int used by the ratchet counters, so a hostile 64-bit value can never
 // wrap negative on a 32-bit build.
@@ -653,9 +632,6 @@ func (sp *SecurePeer) Decrypt(payloadBytes []byte) (string, []byte, error) {
 	var nextRoot, nextRecvCk []byte
 	nextRecvNonce := sp.RecvNonce
 	if newEpoch {
-		if sp.isRetiredDh(msg.RatchetKey) {
-			return "", nil, fmt.Errorf("%w (retired DH epoch)", ErrReplay)
-		}
 		nextRoot, nextRecvCk, err = sp.deriveReceiveRatchet(msg.RatchetKey)
 		if err != nil {
 			return "", nil, err
@@ -697,7 +673,6 @@ func (sp *SecurePeer) Decrypt(payloadBytes []byte) (string, []byte, error) {
 	// Commit atomically with respect to this call: every possible validation
 	// and authentication failure above leaves the original state unchanged.
 	if newEpoch {
-		sp.retireRemoteDh(sp.RemoteDhPublic)
 		sp.RemoteDhPublic = append([]byte(nil), msg.RatchetKey...)
 		sp.RootKey = nextRoot
 		sp.pendingDhRatchet = true
