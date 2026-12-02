@@ -670,8 +670,8 @@ func (sp *SecurePeer) Decrypt(payloadBytes []byte) (string, []byte, error) {
 		return "", nil, err
 	}
 
-	// Commit atomically with respect to this call: every possible validation
-	// and authentication failure above leaves the original state unchanged.
+	// Commit only after every validation and authentication step has succeeded.
+	// Any failure above leaves the original receive state unchanged.
 	if newEpoch {
 		sp.RemoteDhPublic = append([]byte(nil), msg.RatchetKey...)
 		sp.RootKey = nextRoot
