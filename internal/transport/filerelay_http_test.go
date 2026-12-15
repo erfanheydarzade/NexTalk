@@ -341,7 +341,6 @@ func TestNewFileRelayHTTPTransportRequiresNetworkPermission(t *testing.T) {
 	}
 }
 
-
 func TestFileRelayResumeBitmapToMissingRanges(t *testing.T) {
 	got, err := frMissingFromBitmap([]byte{0b00000101}, 4)
 	if err != nil {
