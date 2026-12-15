@@ -2,9 +2,12 @@ package ntxhost
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/erfanheydarzade/NexTalk/internal/dispatch"
 	"github.com/erfanheydarzade/NexTalk/internal/relay"
@@ -128,13 +131,54 @@ func (h *Host) Register(ctx context.Context, id, router string) (*Registration, 
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := h.ensure(ctx, id); err != nil { // fail early, before touching the Router
+	tr, _, err := h.ensure(ctx, id) // fail early, before touching the Router
+	if err != nil {
 		return nil, err
 	}
 	router = h.routerFor(id, router)
 	if router == "" {
 		return nil, fmt.Errorf("ntxhost: no router URL: pass { router }")
 	}
+
+	// FileRelay has its own identity-registration protocol and route. Sign
+	// the challenge in core; only the public key and proof cross the transport
+	// boundary. The identity private key never leaves NexTalk core.
+	if registrar, ok := tr.(interface {
+		IdentityRegister(context.Context, []byte, uint64, []byte, []byte, string) ([]byte, []byte, string, string, error)
+	}); ok {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return nil, fmt.Errorf("filerelay register nonce: %w", err)
+		}
+		timestamp := uint64(time.Now().UnixMilli())
+		proof := ed25519.Sign(
+			ident.Client.IdentityPrivate,
+			transport.FileRelayCanonicalRegister(ident.Client.IdentityPublic, timestamp, nonce[:]),
+		)
+		mailbox, secret, shard, resultRouter, err := registrar.IdentityRegister(
+			ctx, ident.Client.IdentityPublic, timestamp, nonce[:], proof, router,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("filerelay /fr/v1/register: %w", err)
+		}
+		if len(mailbox) != 16 || len(secret) != 32 || strings.TrimSpace(shard) == "" {
+			return nil, fmt.Errorf("filerelay /fr/v1/register returned an incomplete capability")
+		}
+		if strings.TrimSpace(resultRouter) == "" {
+			resultRouter = router
+		}
+		out := &Registration{
+			MailboxID:  hex.EncodeToString(mailbox),
+			ReadSecret: hex.EncodeToString(secret),
+			ShardURL:   shard,
+			RouterURL:  resultRouter,
+		}
+		if err := h.Attach(ctx, id, AttachParams{Mailbox: out.MailboxID, Secret: out.ReadSecret, Shard: out.ShardURL, Router: out.RouterURL}); err != nil {
+			return nil, fmt.Errorf("registered with FileRelay, but attach failed: %w", err)
+		}
+		return out, nil
+	}
+
 	cap, err := h.registrar.Register(ctx, router, ident.Client.IdentityPrivate)
 	if err != nil {
 		return nil, fmt.Errorf("router /register: %w", err)

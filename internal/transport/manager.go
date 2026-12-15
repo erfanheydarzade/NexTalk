@@ -375,6 +375,9 @@ func killLive(t FrameTransport) {
 // *.wasm modules run sandboxed under wazero, anything else spawns as an
 // external process speaking the stdio RPC.
 func (m *Manager) spawn(ctx context.Context, bin string, entryRaw []byte, mf *Manifest, cfg []byte) (FrameTransport, error) {
+	if strings.HasSuffix(strings.ToLower(mf.Entry), ".wasm") && mf.ID == "filerelay" {
+		return NewFileRelayHTTPTransport(mf, cfg)
+	}
 	if strings.HasSuffix(strings.ToLower(mf.Entry), ".wasm") {
 		return NewWASMTransport(ctx, entryRaw, mf, cfg)
 	}

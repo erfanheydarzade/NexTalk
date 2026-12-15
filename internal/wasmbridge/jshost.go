@@ -111,6 +111,12 @@ func fromU8(v js.Value) []byte {
 
 // jsSpawn is the ntxhost.SpawnFunc for the browser.
 func jsSpawn(ctx context.Context, wasm []byte, mf *transport.Manifest, cfg []byte) (transport.FrameTransport, error) {
+	// FileRelay's browser extension is a signed capability/manifest package;
+	// its transport implementation is provided by this host and uses Go
+	// net/http (Fetch on js/wasm), not the legacy in-tab FIFO WASM module.
+	if mf != nil && mf.ID == "filerelay" {
+		return transport.NewFileRelayHTTPTransport(mf, cfg)
+	}
 	wasmHostMu.Lock()
 	impl := wasmHost
 	wasmHostMu.Unlock()
