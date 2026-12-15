@@ -732,11 +732,45 @@ func (t *FileRelayHTTPTransport) xferResume(ctx context.Context, transferID, mai
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	missing, err := decodeRanges(fields[6])
+	if len(fields[4]) != 1 {
+		return 0, 0, nil, fmt.Errorf("filerelay: missing or invalid resume encoding")
+	}
+	var missing [][2]uint32
+	switch fields[4][0] {
+	case 0: // ResumeBitmap: one bit per chunk, 1 means present.
+		missing, err = frMissingFromBitmap(fields[5], count)
+	case 1: // ResumeRanges: flat [start,count] BE32 pairs.
+		missing, err = decodeRanges(fields[6])
+	default:
+		return 0, 0, nil, fmt.Errorf("filerelay: unsupported resume encoding %d", fields[4][0])
+	}
 	if err != nil {
 		return 0, 0, nil, err
 	}
 	return count, highest, missing, nil
+}
+
+// frMissingFromBitmap translates FileRelay's small-transfer bitmap (bit=1
+// means a chunk is present) into the missing-range representation expected by
+// NexTalk's FileTransport API.
+func frMissingFromBitmap(bitmap []byte, count uint32) ([][2]uint32, error) {
+	wantBytes := int((count + 7) / 8)
+	if count == 0 || count > 1<<14 || len(bitmap) != wantBytes {
+		return nil, fmt.Errorf("filerelay: invalid resume bitmap length")
+	}
+	var ranges [][2]uint32
+	for i := uint32(0); i < count; {
+		if bitmap[i/8]&(1<<(i%8)) != 0 {
+			i++
+			continue
+		}
+		start := i
+		for i < count && bitmap[i/8]&(1<<(i%8)) == 0 {
+			i++
+		}
+		ranges = append(ranges, [2]uint32{start, i - start})
+	}
+	return ranges, nil
 }
 
 func (t *FileRelayHTTPTransport) XferResume(ctx context.Context, transferID, mailboxID, readSecret []byte) (uint32, uint32, [][2]uint32, error) {
