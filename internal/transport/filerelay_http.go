@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -234,7 +235,7 @@ func frProtocolError(status int, body []byte) error {
 	return fmt.Errorf("FileRelay HTTP %d", status)
 }
 
-func (t *FileRelayHTTPTransport) postBinary(ctx context.Context, base, route string, body []byte) ([]byte, error) {
+func (t *FileRelayHTTPTransport) postBinary(ctx context.Context, base, route string, schemaID uint8, body []byte) ([]byte, error) {
 	if strings.TrimSpace(base) == "" {
 		return nil, fmt.Errorf("filerelay: no router or shard URL")
 	}
@@ -243,6 +244,7 @@ func (t *FileRelayHTTPTransport) postBinary(ctx context.Context, base, route str
 		return nil, fmt.Errorf("filerelay: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", frContentType)
+	req.Header.Set("X-FileRelay-Schema", strconv.Itoa(int(schemaID)))
 	resp, err := t.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("filerelay: POST %s: %w", route, err)
@@ -300,7 +302,7 @@ func (t *FileRelayHTTPTransport) IdentityRegister(ctx context.Context, pubkey []
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	raw, err := t.postBinary(ctx, routerURL, frRegister, body)
+	raw, err := t.postBinary(ctx, routerURL, frRegister, 52, body)
 	if err != nil {
 		return nil, nil, "", "", fmt.Errorf("identity register: %w", err)
 	}
@@ -369,7 +371,7 @@ func (t *FileRelayHTTPTransport) XferResolve(ctx context.Context, recipientPub [
 	if err != nil {
 		return nil, "", err
 	}
-	raw, err := t.postBinary(ctx, routerURL, frResolve, body)
+	raw, err := t.postBinary(ctx, routerURL, frResolve, 54, body)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve: %w", err)
 	}
@@ -481,7 +483,7 @@ func (t *FileRelayHTTPTransport) fetchBatch(ctx context.Context, shardURL string
 	if err != nil {
 		return nil, err
 	}
-	raw, err := t.postBinary(ctx, shardURL, frReceive, body)
+	raw, err := t.postBinary(ctx, shardURL, frReceive, 59, body)
 	if err != nil {
 		return nil, fmt.Errorf("receive: %w", err)
 	}
@@ -566,7 +568,7 @@ func (t *FileRelayHTTPTransport) SendFrame(ctx context.Context, frame Frame, to 
 	if err != nil {
 		return err
 	}
-	if _, err := t.postBinary(ctx, shardURL, frSend, body); err != nil {
+	if _, err := t.postBinary(ctx, shardURL, frSend, 57, body); err != nil {
 		return fmt.Errorf("send: %w", err)
 	}
 	return nil
@@ -630,7 +632,7 @@ func (t *FileRelayHTTPTransport) XferCreate(ctx context.Context, total uint64, c
 	if err != nil {
 		return nil, err
 	}
-	raw, err := t.postBinary(ctx, shardURL, frCreate, body)
+	raw, err := t.postBinary(ctx, shardURL, frCreate, 63, body)
 	if err != nil {
 		return nil, fmt.Errorf("xfer-create: %w", err)
 	}
@@ -676,7 +678,7 @@ func (t *FileRelayHTTPTransport) XferPut(ctx context.Context, transferID []byte,
 	if err != nil {
 		return 0, err
 	}
-	raw, err := t.postBinary(ctx, bind.shardURL, frPut, body)
+	raw, err := t.postBinary(ctx, bind.shardURL, frPut, 65, body)
 	if err != nil {
 		return 0, fmt.Errorf("xfer-put: %w", err)
 	}
@@ -714,7 +716,7 @@ func (t *FileRelayHTTPTransport) xferResume(ctx context.Context, transferID, mai
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	raw, err := t.postBinary(ctx, shardURL, frResume, body)
+	raw, err := t.postBinary(ctx, shardURL, frResume, 69, body)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("xfer-resume: %w", err)
 	}
@@ -780,7 +782,7 @@ func (t *FileRelayHTTPTransport) xferGet(ctx context.Context, transferID []byte,
 	if err != nil {
 		return nil, nil, err
 	}
-	raw, err := t.postBinary(ctx, shardURL, frGet, body)
+	raw, err := t.postBinary(ctx, shardURL, frGet, 67, body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("xfer-get: %w", err)
 	}
@@ -843,7 +845,7 @@ func (t *FileRelayHTTPTransport) XferComplete(ctx context.Context, transferID, m
 	if err != nil {
 		return err
 	}
-	if _, err := t.postBinary(ctx, bind.shardURL, frComplete, body); err != nil {
+	if _, err := t.postBinary(ctx, bind.shardURL, frComplete, 71, body); err != nil {
 		return fmt.Errorf("xfer-complete: %w", err)
 	}
 	return nil
@@ -869,7 +871,7 @@ func (t *FileRelayHTTPTransport) XferCancel(ctx context.Context, transferID, mai
 	if err != nil {
 		return err
 	}
-	if _, err := t.postBinary(ctx, bind.shardURL, frCancel, body); err != nil {
+	if _, err := t.postBinary(ctx, bind.shardURL, frCancel, 73, body); err != nil {
 		return fmt.Errorf("xfer-cancel: %w", err)
 	}
 	return nil
