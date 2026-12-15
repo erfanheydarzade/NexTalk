@@ -56,6 +56,12 @@ func TestFileRelayHTTPIdentityMessageAndReceive(t *testing.T) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+		wantSchemas := map[string]string{
+			frRegister: "52", frSend: "57", frReceive: "59",
+		}
+		if want := wantSchemas[r.URL.Path]; want != "" && r.Header.Get("X-FileRelay-Schema") != want {
+			t.Errorf("%s schema header = %q, want %q", r.URL.Path, r.Header.Get("X-FileRelay-Schema"), want)
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
@@ -179,6 +185,12 @@ func TestFileRelayHTTPTransferTicketFlow(t *testing.T) {
 	var created, put, resumed, fetched, completed bool
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wantSchemas := map[string]string{
+			frCreate: "63", frPut: "65", frResume: "69", frGet: "67", frComplete: "71",
+		}
+		if want := wantSchemas[r.URL.Path]; want != "" && r.Header.Get("X-FileRelay-Schema") != want {
+			t.Errorf("%s schema header = %q, want %q", r.URL.Path, r.Header.Get("X-FileRelay-Schema"), want)
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
