@@ -17,7 +17,7 @@ import (
 )
 
 type frTestFieldValue struct {
-	id   uint16
+	id   uint8
 	data []byte
 }
 
@@ -34,7 +34,7 @@ func frTestEncode(t *testing.T, fields ...frTestFieldValue) []byte {
 	return out
 }
 
-func frTestField(id uint16, data []byte) frTestFieldValue {
+func frTestField(id uint8, data []byte) frTestFieldValue {
 	return frTestFieldValue{id: id, data: data}
 }
 
@@ -49,7 +49,8 @@ func TestFileRelayHTTPIdentityMessageAndReceive(t *testing.T) {
 	frame := []byte{3, 0x41, 0x42, 0x43}
 	var gotRegister, gotSend, gotReceive bool
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != frContentType {
 			t.Errorf("unexpected request method/content-type: %s %q", r.Method, r.Header.Get("Content-Type"))
 			http.Error(w, "bad request", http.StatusBadRequest)
