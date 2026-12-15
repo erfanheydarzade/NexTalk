@@ -17,7 +17,7 @@ import (
 )
 
 type frTestFieldValue struct {
-	id   uint32
+	id   uint16
 	data []byte
 }
 
@@ -34,7 +34,7 @@ func frTestEncode(t *testing.T, fields ...frTestFieldValue) []byte {
 	return out
 }
 
-func frTestField(id uint32, data []byte) frTestFieldValue {
+func frTestField(id uint16, data []byte) frTestFieldValue {
 	return frTestFieldValue{id: id, data: data}
 }
 
