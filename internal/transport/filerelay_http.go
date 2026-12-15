@@ -73,6 +73,16 @@ func NewFileRelayHTTPTransport(m *Manifest, config []byte) (*FileRelayHTTPTransp
 	if !m.HasCapability("message") || !m.HasCapability("binary-transfer") {
 		return nil, fmt.Errorf("filerelay: manifest must declare message and binary-transfer")
 	}
+	hasNetworkPermission := false
+	for _, permission := range m.Permissions {
+		if permission == "network" {
+			hasNetworkPermission = true
+			break
+		}
+	}
+	if !hasNetworkPermission {
+		return nil, fmt.Errorf("filerelay: manifest must explicitly declare the network permission")
+	}
 	var routerURL string
 	if len(bytes.TrimSpace(config)) != 0 {
 		var cfg map[string]any
@@ -628,7 +638,7 @@ func (t *FileRelayHTTPTransport) XferCreate(ctx context.Context, total uint64, c
 	if err != nil {
 		return nil, err
 	}
-	id, err := frFieldU64(fields, 2)
+	expires, err := frFieldU64(fields, 2)
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +652,7 @@ func (t *FileRelayHTTPTransport) XferCreate(ctx context.Context, total uint64, c
 		mailboxID: append([]byte(nil), mailboxID...), shardURL: shardURL, chunkCount: chunkCount,
 	}
 	t.mu.Unlock()
-	return &XferCreated{TransferID: transferID, Expires: id, DownloadSecret: downloadSecret, ShardURL: shardURL}, nil
+	return &XferCreated{TransferID: transferID, Expires: expires, DownloadSecret: downloadSecret, ShardURL: shardURL}, nil
 }
 
 func (t *FileRelayHTTPTransport) XferPut(ctx context.Context, transferID []byte, index uint32, payload, hash []byte, offset uint64) (uint32, error) {
