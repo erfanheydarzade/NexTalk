@@ -340,3 +340,26 @@ func TestNewFileRelayHTTPTransportRequiresNetworkPermission(t *testing.T) {
 		t.Fatal("expected missing network permission to be rejected")
 	}
 }
+
+
+func TestFileRelayResumeBitmapToMissingRanges(t *testing.T) {
+	got, err := frMissingFromBitmap([]byte{0b00000101}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]uint32{{1, 1}, {3, 1}}
+	if len(got) != len(want) {
+		t.Fatalf("missing ranges = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("missing ranges = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestFileRelayResumeBitmapRejectsMalformedLength(t *testing.T) {
+	if _, err := frMissingFromBitmap([]byte{0x01, 0x02}, 4); err == nil {
+		t.Fatal("expected malformed bitmap length to be rejected")
+	}
+}
