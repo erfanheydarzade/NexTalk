@@ -181,7 +181,55 @@
                 "maxLength": 240
               }
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "loopback-demo"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "capabilities": {
+                    "const": [
+                      "message"
+                    ]
+                  },
+                  "permissions": {
+                    "const": []
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "host-network"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "permissions": {
+                    "type": "array",
+                    "contains": {
+                      "const": "network"
+                    }
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     },

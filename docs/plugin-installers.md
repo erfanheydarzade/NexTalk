@@ -63,8 +63,8 @@ Generic ABI-v1 WASM modules require web/wasm/ntx-host.js and NexTalkTransportHos
 
 Two browser modes must not be confused:
 
-- loopback-demo: an in-tab queue used to exercise the transport path; it does not contact a remote relay.
-- host-network: the trusted NexTalk host supplies the network client. The plugin module itself does not receive arbitrary network APIs. The UI shows the network permission and the router chosen by the user.
+- loopback-demo: an in-tab queue used to exercise the transport path; it does not contact a remote relay. In v1 it must declare exactly the message capability and no permissions.
+- host-network: the trusted NexTalk host supplies the network client. The plugin module itself does not receive arbitrary network APIs. It must declare the network permission, and the UI shows that permission and the router chosen by the user.
 
 FileRelay uses host-network and its trusted host implementation supports message and binary-transfer. NexTalk-Relay's browser artifact is loopback-demo only. Never describe a loopback package as a remote relay client. Critically, a descriptor cannot grant host-network access: the NexTalk host maintains its own allowlist of built-in adapters by package ID. The browser installer must reject host-network recipes unless that adapter is already trusted by the host. Third-party plugins cannot gain arbitrary fetch or socket access by setting mode to host-network.
 
