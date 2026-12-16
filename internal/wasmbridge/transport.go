@@ -63,6 +63,7 @@ func mountTransport(ns js.Value) {
 	x := obj()
 	x.Set("send", js.FuncOf(async(guard(jsXferSend))))
 	x.Set("receive", js.FuncOf(async(guard(jsXferReceive))))
+	x.Set("binary", true) // send() takes a Uint8Array; receive({binary:true}) returns one
 	ns.Set("xfer", x)
 
 	tk := obj()
