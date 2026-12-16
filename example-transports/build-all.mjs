@@ -84,5 +84,39 @@ for (const name of exts) {
   }
 }
 fs.writeFileSync(path.join(dist, 'SHA256SUMS'), sums.sort().join('\n') + '\n');
+
+// ---- optional: signed install descriptor (easy install by name) ----
+// Set NTXREG_PUBLISHER + NTXREG_KEY_FILE + NTXREG_URL_BASE to also emit
+// dist/extension.json (+ .sig) so `nextalk transport install <id>` works for
+// this build. Without them nothing is written: an unsigned descriptor must
+// never be mistaken for a signed one.
+//
+//   NTXREG_ID / NTXREG_VERSION  default to the first extension's id/version
+//   NTXREG_NAME / NTXREG_DESCRIPTION / NTXREG_NOTES  optional descriptor text
+const publisher = process.env.NTXREG_PUBLISHER, keyFile = process.env.NTXREG_KEY_FILE, urlBase = process.env.NTXREG_URL_BASE;
+if (publisher && keyFile && urlBase) {
+  const first = exts[0];
+  const base = fs.existsSync(path.join(root, first, 'manifest.json'))
+    ? readJSON(path.join(root, first, 'manifest.json'))
+    : readJSON(path.join(root, first, 'wasm', 'manifest.json'));
+  const id = process.env.NTXREG_ID || base.id;
+  const version = process.env.NTXREG_VERSION || base.version;
+  const extra = [];
+  if (process.env.NTXREG_NAME) extra.push('--name', process.env.NTXREG_NAME);
+  if (process.env.NTXREG_DESCRIPTION) extra.push('--description', process.env.NTXREG_DESCRIPTION);
+  if (process.env.NTXREG_NOTES) extra.push('--notes', process.env.NTXREG_NOTES);
+  const descPath = path.join(dist, 'extension.json');
+  const a = run(process.execPath, [path.join(root, 'tools', 'registry.mjs'), 'build',
+    '--id', id, '--version', version, '--publisher', publisher,
+    '--dist', dist, '--url-base', urlBase, '--out', descPath, ...extra]);
+  if (a.status === 0) {
+    const b = run(process.execPath, [path.join(root, 'tools', 'registry.mjs'), 'sign', '--key-file', keyFile, descPath]);
+    if (b.status === 0) console.log(`ok   dist/extension.json + .sig  (easy install: nextalk transport install ${id})`);
+    else fail('signed descriptor');
+  } else fail('descriptor build');
+} else if (publisher || keyFile || urlBase) {
+  console.error('note: set NTXREG_PUBLISHER, NTXREG_KEY_FILE and NTXREG_URL_BASE together to emit a signed descriptor');
+}
+
 console.log(`\n${sums.length} package(s) in dist/ ${failed ? `— ${failed} FAILED` : '— all ok'}`);
 process.exit(failed ? 1 : 0);
