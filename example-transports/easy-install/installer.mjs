@@ -274,8 +274,8 @@ export function createEasyInstaller(NexTalk, options = {}) {
 
   function enable(handle, confirmed) {
     const state = stateOf(handle);
-    if (!state.installed) fail('install the package before enabling it');
     if (confirmed !== true) fail('explicit confirmation is required to enable a plugin');
+    if (!state.installed) fail('install the package before enabling it');
     if (!state.enabled) {
       unwrap(NexTalk.transport.enable(state.id), 'enable');
       state.enabled = true;

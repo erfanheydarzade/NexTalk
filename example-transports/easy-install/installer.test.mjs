@@ -113,8 +113,8 @@ test('install is disabled; enable and registration are separate confirmed action
   const { NexTalk, calls } = mockHost();
   const installer = createEasyInstaller(NexTalk, { cryptoObject: webcrypto, hostNetworkAdapters: ['filerelay'] });
   const prepared = await installer.prepareBrowser(recipe, bytes, digest(bytes), '2.0.0');
-  assert.throws(() => installer.enable(prepared, false), /confirmation/);
   const installed = installer.installDisabled(prepared);
+  assert.throws(() => installer.enable(prepared, false), /confirmation/);
   assert.equal(installed.enabled, false);
   assert.deepEqual(calls[0], ['install', false]);
   await assert.rejects(() => installer.registerIdentity(prepared, 'https://router.example'), /enable/);
@@ -177,7 +177,7 @@ test('unknown fields and actions are rejected', async () => {
   await assert.rejects(() => installer.prepareBrowser(badField, bytes, digest(bytes), '2.0.0'), /unknown field/);
   const old = mockHost();
   old.NexTalk.version = () => ({ api: 2 });
-  await assert.rejects(() => createEasyInstaller(old.NexTalk, { cryptoObject: webcrypto })
+  await assert.rejects(() => createEasyInstaller(old.NexTalk, { cryptoObject: webcrypto, hostNetworkAdapters: ['filerelay'] })
     .prepareBrowser(recipe, bytes, digest(bytes), '2.0.0'), /API is older/);
 });
 
@@ -202,6 +202,7 @@ test('an example without a registration step cannot register an identity', async
     ]
   };
   const { NexTalk } = mockHost();
+  NexTalk.transport.install = () => ({ id: 'relay-example-wasm' });
   NexTalk.transport.inspect = () => ({
     id: 'relay-example-wasm',
     version: '2.0.0',
