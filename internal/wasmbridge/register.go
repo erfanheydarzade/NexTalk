@@ -103,6 +103,10 @@ func Register() {
 	// here and nowhere else, like every other concern.
 	mountTransport(ns)
 
+	// registry.go — easy install: signed descriptors, publisher keyring and
+	// source index for the browser. Same standard as `nextalk registry`.
+	mountRegistry(ns)
+
 	// version/info — parity with the CLI always having a --version / a
 	// known binary identity; useful for JS to sanity-check it loaded the
 	// build it expected.

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <title>NexTalk / easy install demo</title>
+  <style>
+    body {
+      font-family: ui-monospace, monospace;
+      max-width: 860px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+
+    fieldset {
+      margin-bottom: 1rem;
+    }
+
+    input,
+    button {
+      font: inherit;
+    }
+
+    input[type=text] {
+      width: 22rem;
+    }
+
+    #log {
+      white-space: pre-wrap;
+      background: #111;
+      color: #0f0;
+      padding: 0.75rem;
+      height: 18rem;
+      overflow-y: auto;
+    }
+
+    .row {
+      margin: 0.4rem 0;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>NexTalk — easy install</h1>
+  <p>Install a transport into this browser tab by name. Every step is verified:
+    the publisher's signature, the artifact hash, and the package's own
+    manifest. Nothing runs before all three pass. See
+    <code>docs/extension-registry.md</code> for the standard.</p>
+
+  <fieldset>
+    <legend>0. Publisher trust (one time)</legend>
+    <p class="row">A publisher must be trusted before its descriptors are
+      believed. Verify the fingerprint out of band, then paste the public key
+      from the extension repo's <code>registry/publishers.json</code>.</p>
+    <div class="row">
+      <input id="pubId" type="text" placeholder="nextalk" />
+      <input id="pubKey" type="text" placeholder="base64 public key" />
+      <button id="btnTrust">trust</button>
+      <span id="trustOut"></span>
+    </div>
+    <div class="row">
+      <button id="btnPublishers">list publishers</button>
+      <button id="btnExportTrust">export trust</button>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>1. Sources</legend>
+    <div class="row"><button id="btnList">list sources</button></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>2. Preview (signature verified, nothing installed)</legend>
+    <div class="row">
+      <input id="target" type="text" value="nextalk-relay" />
+      <button id="btnInfo">info</button>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>3. Install</legend>
+    <div class="row">
+      <button id="btnInstall">install (disabled by default)</button>
+      <button id="btnInstallEnable">install + enable</button>
+    </div>
+    <div class="row">
+      <button id="btnTransports">list installed transports</button>
+      <button id="btnExport">export transport state</button>
+    </div>
+  </fieldset>
+
+  <h2>Log</h2>
+  <div id="log"></div>
+
+  <script src="wasm/wasm_exec.js"></script>
+  <script src="wasm/ntx-host.js"></script>
+  <script>
+    const go = new Go();
+    const logEl = document.getElementById('log');
+
+    function log(kind, msg) {
+      const line = document.createElement('div');
+      line.textContent = '[' + kind + '] ' + msg;
+      logEl.appendChild(line);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function show(label, value) {
+      log('→', label + ' ' + JSON.stringify(value));
+    }
+
+    // The bridge must be ready before any NexTalk.* call. wasm_exec.js's
+    // `Go.run()` resolves when the runtime is idle, which is the same signal
+    // the other demos use.
+    async function boot() {
+      const res = await fetch('wasm/nextalk.wasm');
+      if (!res.ok) throw new Error('cannot load wasm/nextalk.wasm: HTTP ' + res.status);
+      const buf = await res.arrayBuffer();
+      const { instance } = await WebAssembly.instantiate(buf, go.importObject);
+      go.run(instance);
+
+      if (typeof NexTalk === 'undefined' || !NexTalk.registry) {
+        throw new Error('NexTalk.registry is missing: rebuild cmd/nextalk-wasm');
+      }
+      log('ok', 'bridge ready');
+      NexTalkTransportHost.register(NexTalk);
+      log('ok', 'wasm transport host registered');
+    }
+
+    boot().catch((e) => log('err', e.message));
+
+    const $ = (id) => document.getElementById(id);
+
+    $('btnTrust').onclick = () => {
+      const r = NexTalk.registry.trust($('pubId').value.trim(), $('pubKey').value.trim());
+      if (r.error) return log('err', r.error);
+      show('trusted', r);
+    };
+
+    $('btnPublishers').onclick = () => {
+      const r = NexTalk.registry.publishers();
+      if (r.error) return log('err', r.error);
+      show('publishers', r.publishers);
+    };
+
+    $('btnExportTrust').onclick = () => {
+      const r = NexTalk.registry.exportTrust();
+      if (r.error) return log('err', r.error);
+      // Store this like NexTalk.transport.export(): it is trust state.
+      log('→', 'keyring ' + r.keyring);
+    };
+
+    $('btnList').onclick = () => {
+      const r = NexTalk.registry.list();
+      if (r.error) return log('err', r.error);
+      show('sources', r.sources);
+    };
+
+    $('btnInfo').onclick = async () => {
+      try {
+        const r = await NexTalk.registry.info($('target').value.trim());
+        show('descriptor', r.descriptor);
+      } catch (e) { log('err', e.message); }
+    };
+
+    async function install(enable) {
+      try {
+        const r = await NexTalk.registry.install($('target').value.trim(), { enable });
+        show('installed', r);
+      } catch (e) { log('err', e.message); }
+    }
+
+    $('btnInstall').onclick = () => install(false);
+    $('btnInstallEnable').onclick = () => install(true);
+
+    $('btnTransports').onclick = () => {
+      const r = NexTalk.transport.list();
+      if (r.error) return log('err', r.error);
+      show('transports', r.transports);
+    };
+
+    $('btnExport').onclick = () => {
+      const s = NexTalk.transport.export();
+      if (typeof s !== 'string') return log('err', 'export failed');
+      log('→', 'transport state ' + s.length + ' bytes (store encrypted: it holds bearers)');
+    };
+  </script>
+</body>
+
+</html>
