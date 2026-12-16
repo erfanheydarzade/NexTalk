@@ -6,7 +6,7 @@
 <title>NexTalk</title>
 <meta name="referrer" content="no-referrer" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23111%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-size=%2716%27 font-family=%27sans-serif%27 font-weight=%27700%27 text-anchor=%27middle%27 fill=%27%23fff%27%3ENT%3C/text%3E%3C/svg%3E" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-yxsqcvoObrQYPE/cWkuspiTrjxeINCS+PJaHctWG0UM=' 'sha256-Ttfjhkwi/z8GBPNXUWnAAo0ZKbOcwaeKii3Jm2X9XCk=' 'sha256-bk14nPQ1m8V6Upmaadr2t8fqHjzLQ6w6sH5ObaFF2vI=' 'sha256-k3eVss6I0cjMkgdt2H4GV5xJtxYADiKoxQIOoKJtv9c=' 'sha256-SCsMNYauC33drao8+QFQL/aFzhaFzmZ+EoYo6PNRV6o='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-yxsqcvoObrQYPE/cWkuspiTrjxeINCS+PJaHctWG0UM=' 'sha256-Ttfjhkwi/z8GBPNXUWnAAo0ZKbOcwaeKii3Jm2X9XCk=' 'sha256-bk14nPQ1m8V6Upmaadr2t8fqHjzLQ6w6sH5ObaFF2vI=' 'sha256-k3eVss6I0cjMkgdt2H4GV5xJtxYADiKoxQIOoKJtv9c=' 'sha256-S8X2y1Y7B6jzPqIU7eLK183ng6FGaYxox/7PgKanRbU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'" />
 <meta name="theme-color" content="#e6e9ef" />
 <script>(function(){var K="nextalk_ui_v1",D={mode:"auto",accent:175,style:"soft",depth:1,radius:16,density:"comfy",fs:14,motion:true},S=Object.assign({},D);try{Object.assign(S,JSON.parse(localStorage.getItem(K)||"{}"))}catch(e){}
 var r=document.documentElement,mq=matchMedia("(prefers-color-scheme: dark)");
@@ -1639,9 +1639,8 @@ async function sendGroup(cid,text){          // fan-out as 1:1 messages (extensi
 
 /* ---- files over the file relay ----
    Limits below come from the NexTalk / NexTalk-FileRelay sources, not guesses:
-   - HOST_MAX = 8 MiB plaintext: ntxhost.MaxXferBytes in the NexTalk browser host. Hard ceiling of this
-     build; a relay can only lower it, never raise it (the relay protocol ceiling is 1 GiB, irrelevant here).
-   - A relay operator may set lower values and advertises them in the X-FileRelay-Limits response header:
+   - There is no hardcoded file-size constant here. The browser host has no cap of its own (the 8 MiB figure
+     is only the legacy whole-file CLI format); the limit comes from the relay protocol, advertised by the relay in:
      max_file_bytes (ciphertext), max_chunk_bytes, max_mailbox_bytes (default 16 MiB, shared by the
      recipient's stored messages + chunks), max_active_transfers (default 16).
    - The host exposes no limits API, so the page asks the recipient's shard itself (best effort). */
@@ -1652,7 +1651,7 @@ const hasBin=()=>{const x=X();return !!(x&&x.binary===true)},
   readBytes=async f=>new Uint8Array(await f.arrayBuffer()),
   b64f=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>{const s=String(r.result);ok(s.slice(s.indexOf(",")+1))};r.onerror=()=>no(r.error);r.readAsDataURL(f)}),
   fromB64=s=>{if(Uint8Array.fromBase64)return Uint8Array.fromBase64(s);const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u};
-const HOST_MAX=8*1048576,mib=n=>(n/1048576).toFixed(n<10485760?2:1)+" MiB",rlCache={};
+const mib=n=>(n/1048576).toFixed(n<10485760?2:1)+" MiB",rlCache={};
 async function relayLimits(shard){
   if(!shard||!httpsOk(shard))return null;
   let o;try{o=new URL(shard).origin}catch(e){return null}
@@ -1668,7 +1667,6 @@ async function sendFile(f){
   if(!sel.file)return toast("Enable a file-relay extension first.","warn");
   if(!peer||peer.startsWith("group:"))return toast("Open a 1:1 chat to send a file.","warn");
   if(!f.size)return toast("File is empty.","warn");
-  if(f.size>HOST_MAX)return toast("File is "+mib(f.size)+". This NexTalk browser build sends at most "+mib(HOST_MAX)+" per file (host limit, independent of the relay).","warn");
   const p=peerRec(peer),l=await relayLimits(p.route&&p.route.shard);
   if(l){
     if(f.size>l.max_file_bytes)return toast("This relay accepts files up to "+mib(l.max_file_bytes)+" (file is "+mib(f.size)+").","warn");
