@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/erfanheydarzade/NexTalk/internal/filetransfer"
 	"github.com/erfanheydarzade/NexTalk/internal/transport"
@@ -14,9 +16,91 @@ import (
 // Transfer limits for the browser build.
 const (
 	MaxXferBytes     = 8 << 20
-	DefaultChunkSize = 32 * 1024
-	maxChunkCount    = 1 << 14
+	// 64 KiB is the protocol ceiling (protocol.MaxChunkBytes). Half as many
+	// requests as 32 KiB; the fixed per-request cost (HTTP headers, hash,
+	// offset, round trip) dominates, not the payload. Relays that advertise a
+	// lower max_chunk_bytes are handled by the re-split in XferSend.
+	DefaultChunkSize = 64 * 1024
+	// fallbackChunkSize is used when a relay rejects DefaultChunkSize.
+	fallbackChunkSize = 32 * 1024
+	maxChunkCount     = 1 << 14
+	// DefaultParallel is how many chunk requests may be in flight at once
+	// when the caller does not choose (1 = strictly sequential, the old
+	// behaviour). Shard puts are idempotent and order-independent.
+	DefaultParallel = 1
 )
+
+// limitsSource is implemented by transports that learn relay limits from
+// X-FileRelay-Limits (the built-in HTTP transport).
+type limitsSource interface {
+	RelayLimits(base string) (transport.FileRelayLimits, bool)
+}
+
+func splitCipher(cipher []byte, size int) [][]byte {
+	chunks := make([][]byte, 0, (len(cipher)+size-1)/size)
+	for off := 0; off < len(cipher); off += size {
+		end := off + size
+		if end > len(cipher) {
+			end = len(cipher)
+		}
+		chunks = append(chunks, cipher[off:end])
+	}
+	return chunks
+}
+
+// isChunkLimitErr reports whether a create failure means "this chunk size
+// is above what the relay accepts".
+func isChunkLimitErr(err error) bool {
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "relay limits") || strings.Contains(m, "chunk size") ||
+		strings.Contains(m, "too large") || strings.Contains(m, "payload_too_large")
+}
+
+// forEachParallel runs fn for i in [0,n) with at most par calls in flight and
+// stops starting new ones after the first error (which it returns). With
+// par <= 1 it is a plain sequential loop in index order.
+func forEachParallel(ctx context.Context, n, par int, fn func(ctx context.Context, i int) error) error {
+	if par <= 1 {
+		for i := 0; i < n; i++ {
+			if err := fn(ctx, i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		first error
+	)
+	sem := make(chan struct{}, par)
+	for i := 0; i < n; i++ {
+		mu.Lock()
+		stop := first != nil
+		mu.Unlock()
+		if stop {
+			break
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := fn(ctx, i); err != nil {
+				mu.Lock()
+				if first == nil {
+					first = err
+					cancel()
+				}
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	return first
+}
 
 // Progress receives (done, total) in chunks. May be nil.
 type Progress func(done, total int)
@@ -29,6 +113,7 @@ type XferSendParams struct {
 	Mailbox   string // optional explicit mailbox (32 hex) + Shard
 	Shard     string
 	ChunkSize int
+	Parallel  int // chunk requests in flight; <= 0 means DefaultParallel
 	Progress  Progress
 }
 
@@ -96,6 +181,11 @@ func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*Xfer
 	if chunkSize <= 0 {
 		chunkSize = DefaultChunkSize
 	}
+	if ls, ok := ft.(limitsSource); ok && hint.ShardURL != "" {
+		if rl, known := ls.RelayLimits(hint.ShardURL); known && rl.MaxChunkBytes >= 1024 && rl.MaxChunkBytes < chunkSize {
+			chunkSize = rl.MaxChunkBytes
+		}
+	}
 	if ident.Lock != nil {
 		ident.Lock.Lock()
 	}
@@ -112,17 +202,35 @@ func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*Xfer
 		pub = hint.RecipientPub
 	}
 	created, err := ft.XferCreate(ctx, uint64(len(cipher)), uint32(mf.ChunkSize), uint32(mf.ChunkCount), mf.Bytes(), hint.MailboxID, pub, hint.ShardURL)
+	if err != nil && mf.ChunkSize > fallbackChunkSize && isChunkLimitErr(err) {
+		// The relay wants smaller chunks. Re-slice the SAME ciphertext (never
+		// re-encrypt: that would advance the ratchet twice) and retry once.
+		next := fallbackChunkSize
+		if ls, ok := ft.(limitsSource); ok && hint.ShardURL != "" {
+			if rl, known := ls.RelayLimits(hint.ShardURL); known && rl.MaxChunkBytes >= 1024 && rl.MaxChunkBytes < next {
+				next = rl.MaxChunkBytes
+			}
+		}
+		chunks = splitCipher(cipher, next)
+		mf.ChunkSize, mf.ChunkCount = next, len(chunks)
+		created, err = ft.XferCreate(ctx, uint64(len(cipher)), uint32(mf.ChunkSize), uint32(mf.ChunkCount), mf.Bytes(), hint.MailboxID, pub, hint.ShardURL)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create: %w", err)
 	}
-	for i, chunk := range chunks {
+	var done int32
+	if err := forEachParallel(ctx, len(chunks), p.Parallel, func(ctx context.Context, i int) error {
+		chunk := chunks[i]
 		hh := sha256.Sum256(chunk)
 		if _, err := ft.XferPut(ctx, created.TransferID, uint32(i), chunk, hh[:], uint64(i*mf.ChunkSize)); err != nil {
-			return nil, fmt.Errorf("put %d: %w", i, err)
+			return fmt.Errorf("put %d: %w", i, err)
 		}
 		if p.Progress != nil {
-			p.Progress(i+1, len(chunks))
+			p.Progress(int(atomic.AddInt32(&done, 1)), len(chunks))
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	cipherHash := sha256.Sum256(cipher)
 	if err := ft.XferComplete(ctx, created.TransferID, cipherHash[:]); err != nil {
@@ -149,6 +257,7 @@ func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*Xfer
 type XferReceiveParams struct {
 	Ticket   string
 	From     string // expected sender peer ID; "" falls back to ticket.From
+	Parallel int    // chunk requests in flight; <= 0 means DefaultParallel
 	Progress Progress
 }
 
@@ -195,18 +304,22 @@ func (h *Host) XferReceive(ctx context.Context, id string, p XferReceiveParams) 
 		return "", nil, fmt.Errorf("transfer incomplete (highest=%d, %d missing ranges); retry later", highest, len(missing))
 	}
 	chunks := make([][]byte, mf.ChunkCount)
-	for i := range chunks {
+	var got int32
+	if err := forEachParallel(ctx, len(chunks), p.Parallel, func(ctx context.Context, i int) error {
 		payload, want, err := ft.XferGetByTicket(ctx, tk.Transfer, uint32(i), tk.Secret, tk.Shard)
 		if err != nil {
-			return "", nil, fmt.Errorf("get %d: %w", i, err)
+			return fmt.Errorf("get %d: %w", i, err)
 		}
-		if got := sha256.Sum256(payload); hex.EncodeToString(got[:]) != hex.EncodeToString(want) {
-			return "", nil, fmt.Errorf("chunk %d hash mismatch", i)
+		if sum := sha256.Sum256(payload); hex.EncodeToString(sum[:]) != hex.EncodeToString(want) {
+			return fmt.Errorf("chunk %d hash mismatch", i)
 		}
-		chunks[i] = payload
+		chunks[i] = payload // each goroutine owns its own index
 		if p.Progress != nil {
-			p.Progress(i+1, len(chunks))
+			p.Progress(int(atomic.AddInt32(&got, 1)), len(chunks))
 		}
+		return nil
+	}); err != nil {
+		return "", nil, err
 	}
 	if ident.Lock != nil {
 		ident.Lock.Lock()
