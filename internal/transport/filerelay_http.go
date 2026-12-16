@@ -62,6 +62,7 @@ type FileRelayHTTPTransport struct {
 	mailboxes map[string]*frMailbox
 	transfers map[string]*frTransfer
 	scoped    map[string]ed25519.PrivateKey
+	limits    map[string]frLimitsEntry // by relay origin
 }
 
 // NewFileRelayHTTPTransport creates the first-party HTTP transport. config is
@@ -106,6 +107,7 @@ func NewFileRelayHTTPTransport(m *Manifest, config []byte) (*FileRelayHTTPTransp
 		mailboxes: make(map[string]*frMailbox),
 		transfers: make(map[string]*frTransfer),
 		scoped:    make(map[string]ed25519.PrivateKey),
+		limits:    make(map[string]frLimitsEntry),
 	}, nil
 }
 
@@ -245,11 +247,13 @@ func (t *FileRelayHTTPTransport) postBinary(ctx context.Context, base, route str
 	}
 	req.Header.Set("Content-Type", frContentType)
 	req.Header.Set("X-FileRelay-Schema", strconv.Itoa(int(schemaID)))
+	t.annotateLimits(req)
 	resp, err := t.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("filerelay: POST %s: %w", route, err)
 	}
 	defer resp.Body.Close()
+	t.learnLimits(req, resp)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return nil, fmt.Errorf("filerelay: read %s response: %w", route, err)
@@ -544,6 +548,9 @@ func (t *FileRelayHTTPTransport) SendFrame(ctx context.Context, frame Frame, to 
 	if len(frame) > 32*1024 {
 		return fmt.Errorf("filerelay: frame exceeds FileRelay message limit")
 	}
+	if l, ok := t.RelayLimits(shardURL); ok && len(frame) > l.MaxMessageBytes {
+		return &RPCError{Code: ErrInvalid, Detail: fmt.Sprintf("frame exceeds relay message limit (%d bytes)", l.MaxMessageBytes)}
+	}
 	pub := t.courier.Public().(ed25519.PublicKey)
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -606,6 +613,9 @@ func (t *FileRelayHTTPTransport) XferCreate(ctx context.Context, total uint64, c
 		if err != nil {
 			return nil, err
 		}
+	}
+	if l, ok := t.RelayLimits(shardURL); ok && (total > uint64(l.MaxFileBytes) || int(chunkSize) > l.MaxChunkBytes) {
+		return nil, &RPCError{Code: ErrInvalid, Detail: fmt.Sprintf("relay limits: file %d bytes, chunk %d bytes", l.MaxFileBytes, l.MaxChunkBytes)}
 	}
 	pub := t.courier.Public().(ed25519.PublicKey)
 	var sender [32]byte
