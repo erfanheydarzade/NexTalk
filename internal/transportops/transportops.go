@@ -25,6 +25,9 @@ import (
 type Deps struct {
 	// TransportsDir overrides the transport manager directory ("" = default).
 	TransportsDir string
+	// RegistryDir overrides the extension registry state directory
+	// (keyring + sources; "" = <config>/nextalk/registry). Tests set it.
+	RegistryDir string
 	// Stdout carries machine-readable output. Never human UI.
 	Stdout io.Writer
 	// Stderr carries logs and human UI. Never machine output.

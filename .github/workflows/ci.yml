@@ -53,3 +53,12 @@ jobs:
 
       - name: Messenger CSP is sealed
         run: node web/tools/seal-csp.mjs --check
+
+      - name: Extension registry publisher tooling
+        working-directory: example-transports
+        run: |
+          node --check tools/registry.mjs
+          node --test test/*.test.mjs
+
+      - name: Extension registry end-to-end (descriptor -> install)
+        run: go test ./internal/ntxreg/ -run 'TestNodeToolInterop|TestClient' -count=1 -v

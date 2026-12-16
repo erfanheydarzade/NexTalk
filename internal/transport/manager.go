@@ -2,6 +2,7 @@ package transport
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -170,11 +171,28 @@ func (m *Manager) List() ([]Installed, error) {
 // Install validates + extracts an .ntx package (zip with manifest.json at root).
 // New installs default to disabled; pass enable=true to enable immediately.
 func (m *Manager) Install(ctx context.Context, ntxPath string, enable bool) (*Manifest, error) {
-	zr, err := zip.OpenReader(ntxPath)
+	raw, err := os.ReadFile(ntxPath)
 	if err != nil {
 		return nil, fmt.Errorf("transport: install: %w", err)
 	}
-	defer zr.Close()
+	return m.InstallBytes(ctx, raw, enable)
+}
+
+// InstallBytes is Install for a package already in memory. It exists so the
+// registry path (internal/ntxreg) can hand over exactly the bytes it
+// verified, with no temp file in between. The hash pin covers the same bytes
+// a file-based install would have read.
+func (m *Manager) InstallBytes(ctx context.Context, raw []byte, enable bool) (*Manifest, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("transport: install: empty package")
+	}
+	if len(raw) > 128<<20 {
+		return nil, fmt.Errorf("transport: install: package too large (%d bytes)", len(raw))
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("transport: install: %w", err)
+	}
 
 	var mfRaw []byte
 	files := map[string]*zip.File{}
@@ -209,11 +227,7 @@ func (m *Manager) Install(ctx context.Context, ntxPath string, enable bool) (*Ma
 
 	sum := sha256.New()
 	// Hash the whole package for pinning.
-	pkgRaw, err := os.ReadFile(ntxPath)
-	if err != nil {
-		return nil, fmt.Errorf("transport: install: %w", err)
-	}
-	sum.Write(pkgRaw)
+	sum.Write(raw)
 	hash := hex.EncodeToString(sum.Sum(nil))
 
 	m.mu.Lock()
