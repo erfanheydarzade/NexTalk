@@ -1,15 +1,7 @@
 // Package filetransfer implements NexTalk's file-transfer cryptography.
 //
-// Decision (whole-file-before-chunking): the complete file is encrypted with
-// the peer's 1:1 session (the same E2E primitive as messages), then the
-// ciphertext is split into opaque chunks for the transport. The relay only
-// ever sees ciphertext chunks. Per-chunk independent encryption is left for
-// a future streaming construction; whole-file keeps the security argument
-// identical to messaging (one session, one ratchet step, one HMAC).
-//
-// Limits: plaintext capped at MaxFilePlaintext (8 MiB) — session Encrypt is
-// one-shot and memory-bound. Larger files need the future streaming
-// construction.
+// New transfers split the file first and seal each segment (stream.go).
+// The older whole-file format (manifest without field 8) is still readable.
 package filetransfer
 
 import (
@@ -22,7 +14,7 @@ import (
 	"github.com/erfanheydarzade/nanopack"
 )
 
-// MaxFilePlaintext caps file plaintext (8 MiB).
+// MaxFilePlaintext caps the LEGACY whole-file format only.
 const MaxFilePlaintext = 8 << 20
 
 // DefaultChunkSize is the ciphertext chunk size (matches relay ceilings).
@@ -47,6 +39,7 @@ type Manifest struct {
 	ChunkCount int
 	FileHash   []byte // 32B raw sha256(plaintext)
 	CipherHash []byte // 32B raw sha256(ciphertext)
+	WrappedKey []byte // field 8: session-encrypted file key (segmented format)
 }
 
 // Bytes encodes the manifest to NanoPack for transport.
@@ -59,6 +52,9 @@ func (m *Manifest) Bytes() []byte {
 	enc.AddID(5, putU32(uint32(m.ChunkCount)))
 	enc.AddID(6, m.FileHash)
 	enc.AddID(7, m.CipherHash)
+	if len(m.WrappedKey) > 0 {
+		enc.AddID(8, m.WrappedKey)
+	}
 	raw, _ := enc.Bytes()
 	return raw
 }
@@ -102,10 +98,13 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 			m.FileHash = append([]byte(nil), f.Data...)
 		case 7:
 			m.CipherHash = append([]byte(nil), f.Data...)
+		case 8:
+			m.WrappedKey = append([]byte(nil), f.Data...)
 		}
 	}
 	if m.ChunkCount <= 0 || m.ChunkSize <= 0 || m.CipherSize <= 0 ||
-		len(m.FileHash) != 32 || len(m.CipherHash) != 32 {
+		len(m.CipherHash) != 32 ||
+		(len(m.WrappedKey) == 0 && len(m.FileHash) != 32) {
 		return nil, fmt.Errorf("filetransfer: manifest: bad sizes or hashes")
 	}
 	return &m, nil
@@ -113,8 +112,8 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 
 // Describe renders a manifest for humans (display only, never parsed).
 func (m *Manifest) Describe() string {
-	return fmt.Sprintf("file %q: %d plaintext bytes in %d chunks of %d (sha256 %.12x)",
-		m.FileName, m.PlainSize, m.ChunkCount, m.ChunkSize, m.FileHash)
+	return fmt.Sprintf("file %q: %d plaintext bytes in %d chunks of %d (ciphertext sha256 %.12x)",
+		m.FileName, m.PlainSize, m.ChunkCount, m.ChunkSize, m.CipherHash)
 }
 
 func putU32(v uint32) []byte {

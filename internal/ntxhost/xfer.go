@@ -1,6 +1,7 @@
 package ntxhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,7 +16,6 @@ import (
 
 // Transfer limits for the browser build.
 const (
-	MaxXferBytes     = 8 << 20
 	// 64 KiB is the protocol ceiling (protocol.MaxChunkBytes). Half as many
 	// requests as 32 KiB; the fixed per-request cost (HTTP headers, hash,
 	// offset, round trip) dominates, not the payload. Relays that advertise a
@@ -23,7 +23,7 @@ const (
 	DefaultChunkSize = 64 * 1024
 	// fallbackChunkSize is used when a relay rejects DefaultChunkSize.
 	fallbackChunkSize = 32 * 1024
-	maxChunkCount     = 1 << 14
+	maxChunkCount     = filetransfer.MaxChunks
 	// DefaultParallel is how many chunk requests may be in flight at once
 	// when the caller does not choose (1 = strictly sequential, the old
 	// behaviour). Shard puts are idempotent and order-independent.
@@ -34,18 +34,6 @@ const (
 // X-FileRelay-Limits (the built-in HTTP transport).
 type limitsSource interface {
 	RelayLimits(base string) (transport.FileRelayLimits, bool)
-}
-
-func splitCipher(cipher []byte, size int) [][]byte {
-	chunks := make([][]byte, 0, (len(cipher)+size-1)/size)
-	for off := 0; off < len(cipher); off += size {
-		end := off + size
-		if end > len(cipher) {
-			end = len(cipher)
-		}
-		chunks = append(chunks, cipher[off:end])
-	}
-	return chunks
 }
 
 // isChunkLimitErr reports whether a create failure means "this chunk size
@@ -155,15 +143,12 @@ func cleanName(n string) string {
 	return n
 }
 
-// XferSend E2E-encrypts the whole file, chunks it, uploads the chunks and
-// seals the transfer. The returned ticket carries the download secret: send
-// it to the recipient inside an E2E message.
+// XferSend splits the file, seals each segment, uploads and seals the
+// transfer. The returned ticket carries the download secret: send it to the
+// recipient inside an E2E message.
 func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*XferSent, error) {
 	if len(p.Data) == 0 {
 		return nil, fmt.Errorf("ntxhost: xfer: empty data")
-	}
-	if len(p.Data) > MaxXferBytes {
-		return nil, fmt.Errorf("ntxhost: xfer: file is %d bytes, max %d", len(p.Data), MaxXferBytes)
 	}
 	ident, err := h.identity()
 	if err != nil {
@@ -189,7 +174,7 @@ func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*Xfer
 	if ident.Lock != nil {
 		ident.Lock.Lock()
 	}
-	cipher, chunks, mf, err := filetransfer.EncryptFile(ident.Client, p.Peer, cleanName(p.Name), p.Data, chunkSize)
+	st, err := filetransfer.NewSender(ident.Client, p.Peer, cleanName(p.Name), int64(len(p.Data)), chunkSize)
 	if ident.Lock != nil {
 		ident.Lock.Unlock()
 	}
@@ -201,28 +186,41 @@ func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*Xfer
 	if hint.MailboxID == nil {
 		pub = hint.RecipientPub
 	}
-	created, err := ft.XferCreate(ctx, uint64(len(cipher)), uint32(mf.ChunkSize), uint32(mf.ChunkCount), mf.Bytes(), hint.MailboxID, pub, hint.ShardURL)
-	if err != nil && mf.ChunkSize > fallbackChunkSize && isChunkLimitErr(err) {
-		// The relay wants smaller chunks. Re-slice the SAME ciphertext (never
-		// re-encrypt: that would advance the ratchet twice) and retry once.
+	create := func() (*transport.XferCreated, error) {
+		return ft.XferCreate(ctx, uint64(st.CipherSize()), uint32(st.ChunkSize()), uint32(st.ChunkCount()), st.Manifest(nil).Bytes(), hint.MailboxID, pub, hint.ShardURL)
+	}
+	created, err := create()
+	if err != nil && st.ChunkSize() > fallbackChunkSize && isChunkLimitErr(err) {
+		// The relay wants smaller chunks. Nothing is sealed yet, so only the
+		// layout changes; the wrapped key is reused (one ratchet step).
 		next := fallbackChunkSize
 		if ls, ok := ft.(limitsSource); ok && hint.ShardURL != "" {
 			if rl, known := ls.RelayLimits(hint.ShardURL); known && rl.MaxChunkBytes >= 1024 && rl.MaxChunkBytes < next {
 				next = rl.MaxChunkBytes
 			}
 		}
-		chunks = splitCipher(cipher, next)
-		mf.ChunkSize, mf.ChunkCount = next, len(chunks)
-		created, err = ft.XferCreate(ctx, uint64(len(cipher)), uint32(mf.ChunkSize), uint32(mf.ChunkCount), mf.Bytes(), hint.MailboxID, pub, hint.ShardURL)
+		if err := st.SetChunkSize(next); err != nil {
+			return nil, err
+		}
+		created, err = create()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create: %w", err)
+	}
+	chunks := make([][]byte, st.ChunkCount())
+	cipherHash := sha256.New()
+	for i := range chunks {
+		off, n := st.Segment(i)
+		if chunks[i], err = st.Seal(i, p.Data[off:off+int64(n)]); err != nil {
+			return nil, err
+		}
+		cipherHash.Write(chunks[i])
 	}
 	var done int32
 	if err := forEachParallel(ctx, len(chunks), p.Parallel, func(ctx context.Context, i int) error {
 		chunk := chunks[i]
 		hh := sha256.Sum256(chunk)
-		if _, err := ft.XferPut(ctx, created.TransferID, uint32(i), chunk, hh[:], uint64(i*mf.ChunkSize)); err != nil {
+		if _, err := ft.XferPut(ctx, created.TransferID, uint32(i), chunk, hh[:], uint64(i*st.ChunkSize())); err != nil {
 			return fmt.Errorf("put %d: %w", i, err)
 		}
 		if p.Progress != nil {
@@ -232,15 +230,15 @@ func (h *Host) XferSend(ctx context.Context, id string, p XferSendParams) (*Xfer
 	}); err != nil {
 		return nil, err
 	}
-	cipherHash := sha256.Sum256(cipher)
-	if err := ft.XferComplete(ctx, created.TransferID, cipherHash[:]); err != nil {
+	sum := cipherHash.Sum(nil)
+	if err := ft.XferComplete(ctx, created.TransferID, sum); err != nil {
 		return nil, fmt.Errorf("complete: %w", err)
 	}
 	raw, err := filetransfer.MarshalTicket(&filetransfer.Ticket{
 		Transfer: created.TransferID,
 		Secret:   created.DownloadSecret,
 		Shard:    created.ShardURL,
-		Manifest: mf.Bytes(),
+		Manifest: st.Manifest(sum).Bytes(),
 		From:     ident.Client.Id,
 	})
 	if err != nil {
@@ -263,7 +261,7 @@ type XferReceiveParams struct {
 
 // XferReceive downloads by ticket, verifies every chunk hash, reassembles
 // and decrypts. The manifest comes from the (attacker-influenced) ticket, so
-// its sizes are bounded before anything is allocated.
+// the chunk count is bounded before anything is allocated.
 func (h *Host) XferReceive(ctx context.Context, id string, p XferReceiveParams) (name string, data []byte, err error) {
 	ident, err := h.identity()
 	if err != nil {
@@ -281,7 +279,7 @@ func (h *Host) XferReceive(ctx context.Context, id string, p XferReceiveParams) 
 	if err != nil {
 		return "", nil, err
 	}
-	if mf.PlainSize < 0 || mf.PlainSize > MaxXferBytes || mf.CipherSize < 0 || mf.CipherSize > MaxXferBytes+(1<<20) ||
+	if mf.PlainSize < 0 || mf.CipherSize < 0 ||
 		mf.ChunkCount <= 0 || mf.ChunkCount > maxChunkCount {
 		return "", nil, fmt.Errorf("ntxhost: xfer: ticket describes a transfer outside this build's limits")
 	}
@@ -325,11 +323,36 @@ func (h *Host) XferReceive(ctx context.Context, id string, p XferReceiveParams) 
 		ident.Lock.Lock()
 		defer ident.Lock.Unlock()
 	}
-	plain, err := filetransfer.ReassembleAndDecrypt(ident.Client, peer, chunks, mf)
+	if len(mf.WrappedKey) == 0 { // legacy whole-file ticket
+		plain, err := filetransfer.ReassembleAndDecrypt(ident.Client, peer, chunks, mf)
+		if err != nil {
+			return "", nil, err
+		}
+		return cleanName(mf.FileName), plain, nil
+	}
+	// Verify the relay data before spending a ratchet step on the key.
+	sum, total := sha256.New(), 0
+	for _, c := range chunks {
+		sum.Write(c)
+		total += len(c)
+	}
+	if total != mf.CipherSize || !bytes.Equal(sum.Sum(nil), mf.CipherHash) {
+		return "", nil, fmt.Errorf("ntxhost: xfer: ciphertext mismatch (corrupt relay data)")
+	}
+	st, err := filetransfer.OpenStream(ident.Client, peer, mf)
 	if err != nil {
 		return "", nil, err
 	}
-	return cleanName(mf.FileName), plain, nil
+	plain := make([]byte, 0, st.PlainSize())
+	for i, c := range chunks {
+		seg, err := st.Open(i, c)
+		if err != nil {
+			return "", nil, err
+		}
+		plain = append(plain, seg...)
+		chunks[i] = nil // release as we go
+	}
+	return cleanName(st.Name()), plain, nil
 }
 
 // TicketInfo is display-only ticket metadata.

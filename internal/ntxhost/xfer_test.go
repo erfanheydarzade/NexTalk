@@ -99,9 +99,6 @@ func TestXferGatesAndLimits(t *testing.T) {
 
 	h3, _, w3 := xferHost(t, "message", "binary-transfer")
 	w3.set(a)
-	if _, err := h3.XferSend(ctx, "q-file", XferSendParams{Peer: b.Id, Name: "big", Data: make([]byte, MaxXferBytes+1)}); err == nil {
-		t.Fatal("over 8 MiB must be refused")
-	}
 	if _, err := h3.XferSend(ctx, "q-file", XferSendParams{Peer: b.Id, Name: "empty"}); err == nil {
 		t.Fatal("empty data must be refused")
 	}

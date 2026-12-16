@@ -40,18 +40,14 @@ func progressArg(args []js.Value) ntxhost.Progress {
 const xferParallel = 4
 
 // xferInput accepts the file as a Uint8Array (preferred: one copy, no base64)
-// or as a base64 string (legacy). Size is checked before anything is
-// allocated or decoded.
+// or as a base64 string (legacy). There is no size cap
+// here; memory and the relay limits apply.
 func xferInput(v js.Value) ([]byte, error) {
 	if v.IsUndefined() || v.IsNull() {
 		return nil, fmt.Errorf("missing data")
 	}
 	if v.Type() == js.TypeString {
 		s := v.String()
-		// base64 inflates by 4/3.
-		if len(s) > ntxhost.MaxXferBytes*4/3+8 {
-			return nil, fmt.Errorf("file too large (max %d bytes)", ntxhost.MaxXferBytes)
-		}
 		d, err := b64d(s)
 		if err != nil {
 			return nil, fmt.Errorf("decode data: %w", err)
@@ -62,9 +58,6 @@ func xferInput(v js.Value) ([]byte, error) {
 		return nil, fmt.Errorf("data must be a Uint8Array or a base64 string")
 	}
 	n := v.Get("length").Int()
-	if n > ntxhost.MaxXferBytes {
-		return nil, fmt.Errorf("file too large (max %d bytes)", ntxhost.MaxXferBytes)
-	}
 	buf := make([]byte, n)
 	js.CopyBytesToGo(buf, v)
 	return buf, nil

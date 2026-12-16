@@ -1,12 +1,15 @@
 package transportops
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	Client "github.com/erfanheydarzade/NexTalk/client"
@@ -37,7 +40,12 @@ func XferSend(d *Deps, p XferSendParams) error {
 	if identity == "" {
 		return fmt.Errorf("no identity: pass -i/--id or `use identity` first")
 	}
-	raw, err := os.ReadFile(p.File)
+	file, err := os.Open(p.File)
+	if err != nil {
+		return fmt.Errorf("read file: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("read file: %w", err)
 	}
@@ -49,7 +57,7 @@ func XferSend(d *Deps, p XferSendParams) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithCancel(context.Background()) // no overall deadline: size is unbounded
 	defer cancel()
 	tr, err := m.EnsureRunning(ctx, p.TransportID)
 	if err != nil {
@@ -74,30 +82,38 @@ func XferSend(d *Deps, p XferSendParams) error {
 		}
 		pub = nil // explicit address wins; peer pub unused for routing
 	}
-	chunkSize := p.ChunkSize
-	if chunkSize <= 0 {
-		chunkSize = 32 * 1024
-	}
-	cipher, chunks, mf, err := filetransfer.EncryptFile(cl, p.Peer, baseName(p.File), raw, chunkSize)
+	st, err := filetransfer.NewSender(cl, p.Peer, baseName(p.File), info.Size(), p.ChunkSize)
 	if err != nil {
 		return err
 	}
 	Client.SaveClient(cl)
-	created, err := ft.XferCreate(ctx, uint64(len(cipher)), uint32(mf.ChunkSize), uint32(mf.ChunkCount), mf.Bytes(), mbox, pub, p.ShardURL)
+	created, err := ft.XferCreate(ctx, uint64(st.CipherSize()), uint32(st.ChunkSize()), uint32(st.ChunkCount()), st.Manifest(nil).Bytes(), mbox, pub, p.ShardURL)
 	if err != nil {
 		return fmt.Errorf("create: %w", err)
 	}
 	tid := created.TransferID
-	for i, chunk := range chunks {
+	cipherHash := sha256.New()
+	buf := make([]byte, st.ChunkSize())
+	for i := 0; i < st.ChunkCount(); i++ {
+		off, n := st.Segment(i)
+		if _, err := file.ReadAt(buf[:n], off); err != nil {
+			return fmt.Errorf("read file: %w", err)
+		}
+		chunk, err := st.Seal(i, buf[:n])
+		if err != nil {
+			return err
+		}
+		cipherHash.Write(chunk)
 		h := sha256.Sum256(chunk)
-		if _, err := ft.XferPut(ctx, tid, uint32(i), chunk, h[:], uint64(i*mf.ChunkSize)); err != nil {
+		if _, err := ft.XferPut(ctx, tid, uint32(i), chunk, h[:], uint64(i*st.ChunkSize())); err != nil {
 			return fmt.Errorf("put %d: %w", i, err)
 		}
 	}
-	cipherHash := sha256.Sum256(cipher)
-	if err := ft.XferComplete(ctx, tid, cipherHash[:]); err != nil {
+	sum := cipherHash.Sum(nil)
+	if err := ft.XferComplete(ctx, tid, sum); err != nil {
 		return fmt.Errorf("complete: %w", err)
 	}
+	mf := st.Manifest(sum)
 	ticketRaw, err := filetransfer.MarshalTicket(&filetransfer.Ticket{
 		Transfer: tid,
 		Secret:   created.DownloadSecret,
@@ -119,7 +135,7 @@ func XferSend(d *Deps, p XferSendParams) error {
 		return d.JSONOut(map[string]any{
 			"transfer_id": hex.EncodeToString(tid),
 			"manifest":    base64.StdEncoding.EncodeToString(mf.Bytes()),
-			"chunks":      len(chunks),
+			"chunks":      st.ChunkCount(),
 			"ticket":      ticketB64,
 		})
 	}
@@ -235,7 +251,7 @@ func XferRecv(d *Deps, p XferRecvParams) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tr, err := m.EnsureRunning(ctx, p.TransportID)
 	if err != nil {
@@ -258,8 +274,19 @@ func XferRecv(d *Deps, p XferRecvParams) error {
 	if len(missing) > 0 {
 		return fmt.Errorf("transfer incomplete (highest=%d, %d missing ranges); retry later", highest, len(missing))
 	}
-	chunks := make([][]byte, mf.ChunkCount)
-	for i := 0; i < mf.ChunkCount; i++ {
+	if mf.ChunkCount > filetransfer.MaxChunks {
+		return fmt.Errorf("manifest: too many chunks")
+	}
+	// Ciphertext is spooled to disk, so memory stays flat for any size.
+	spool, err := os.CreateTemp(filepath.Dir(p.Out), ".ntx-cipher-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(spool.Name())
+	defer spool.Close()
+	sum := sha256.New()
+	sizes := make([]int, mf.ChunkCount)
+	for i := range sizes {
 		var payload, h []byte
 		if ticketMode {
 			payload, h, err = ft.XferGetByTicket(ctx, tid, uint32(i), ticket, shard)
@@ -269,24 +296,89 @@ func XferRecv(d *Deps, p XferRecvParams) error {
 		if err != nil {
 			return fmt.Errorf("get %d: %w", i, err)
 		}
-		if hh := sha256.Sum256(payload); hex.EncodeToString(hh[:]) != hex.EncodeToString(h) {
+		if hh := sha256.Sum256(payload); !bytes.Equal(hh[:], h) {
 			return fmt.Errorf("chunk %d hash mismatch", i)
 		}
-		chunks[i] = payload
+		if _, err := spool.Write(payload); err != nil {
+			return err
+		}
+		sum.Write(payload)
+		sizes[i] = len(payload)
 	}
-	plain, err := filetransfer.ReassembleAndDecrypt(cl, peer, chunks, mf)
+	if !bytes.Equal(sum.Sum(nil), mf.CipherHash) {
+		return fmt.Errorf("cipher hash mismatch (corrupt relay data)")
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	received, err := decryptSpool(cl, peer, mf, spool, sizes, p.Out)
 	if err != nil {
 		return err
 	}
-	Client.SaveClient(cl)
-	if err := os.WriteFile(p.Out, plain, 0o600); err != nil {
-		return err
-	}
 	if d.JSON {
-		return d.JSONOut(map[string]any{"received_bytes": len(plain), "out": p.Out})
+		return d.JSONOut(map[string]any{"received_bytes": received, "out": p.Out})
 	}
-	d.Human("Received %d bytes -> %s", len(plain), p.Out)
+	d.Human("Received %d bytes -> %s", received, p.Out)
 	return nil
+}
+
+// decryptSpool decrypts downloaded ciphertext into out. The output appears
+// only after every segment has authenticated.
+func decryptSpool(cl *Client.Client, peer string, mf *filetransfer.Manifest, spool io.Reader, sizes []int, out string) (int64, error) {
+	read := func(i int) ([]byte, error) {
+		if sizes[i] > filetransfer.MaxChunkSize {
+			return nil, fmt.Errorf("chunk %d too large", i)
+		}
+		b := make([]byte, sizes[i])
+		_, err := io.ReadFull(spool, b)
+		return b, err
+	}
+	if len(mf.WrappedKey) == 0 { // legacy whole-file format
+		if mf.CipherSize > filetransfer.MaxFilePlaintext+(1<<20) {
+			return 0, fmt.Errorf("legacy transfer too large")
+		}
+		chunks := make([][]byte, len(sizes))
+		for i := range chunks {
+			var err error
+			if chunks[i], err = read(i); err != nil {
+				return 0, err
+			}
+		}
+		plain, err := filetransfer.ReassembleAndDecrypt(cl, peer, chunks, mf)
+		if err != nil {
+			return 0, err
+		}
+		Client.SaveClient(cl)
+		return int64(len(plain)), os.WriteFile(out, plain, 0o600)
+	}
+	st, err := filetransfer.OpenStream(cl, peer, mf)
+	if err != nil {
+		return 0, err
+	}
+	Client.SaveClient(cl)
+	part, err := os.CreateTemp(filepath.Dir(out), ".ntx-plain-*")
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(part.Name()) // no-op after the rename
+	defer part.Close()
+	for i := range sizes {
+		sealed, err := read(i)
+		if err != nil {
+			return 0, err
+		}
+		plain, err := st.Open(i, sealed)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := part.Write(plain); err != nil {
+			return 0, err
+		}
+	}
+	if err := part.Close(); err != nil {
+		return 0, err
+	}
+	return st.PlainSize(), os.Rename(part.Name(), out)
 }
 
 // XferResumeParams reports transfer progress without downloading.
