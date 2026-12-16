@@ -1162,3 +1162,13 @@ Each layer is independently auditable and testable. The offline CLI exists preci
 > ⚠️ NexTalk is a research-grade protocol system. It is not production-audited and is designed for experimentation in secure transport abstraction.
 >
 > Portions of this codebase were developed with AI assistance. As with any research-grade cryptographic software, independent review of the cryptographic logic (`crypto/`, `core/`) is strongly recommended before any real-world use.
+
+## Plugin Easy Install
+
+Third-party transports can publish a declarative `easy-install.json` sidecar.
+The v1 schema, browser-side verification/consent helper and working example
+template are documented in [docs/plugin-installers.md](docs/plugin-installers.md)
+and [example-transports/easy-install](example-transports/easy-install/README.md).
+The format is designed for native and browser/WASM catalogues without allowing
+plugin-defined shell commands or arbitrary JavaScript to run during install.
+

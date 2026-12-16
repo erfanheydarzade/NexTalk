@@ -31,6 +31,16 @@ function calls), not Go APIs.
 
 ## A.2 Write `manifest.json`
 
+Also add the Easy Install sidecar `easy-install.json` beside the package manifest.
+Copy `example-transports/relay-example/easy-install.template.json` and adapt
+the release repository, exact asset names, native/browser package identities,
+capabilities, permissions and supported setup flow. Validate it against
+`docs/schemas/plugin-installer-v1.schema.json`. The descriptor is data only:
+never add shell commands or plugin-supplied executable callbacks. See
+`docs/plugin-installers.md` for the immutable v1 contract and browser helper.
+
+
+
 ```json
 {
   "id": "my-transport",

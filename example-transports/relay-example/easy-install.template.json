@@ -1,0 +1,75 @@
+{
+  "$schema": "../../docs/schemas/plugin-installer-v1.schema.json",
+  "spec_version": "1",
+  "plugin": {
+    "id": "relay-example",
+    "name": "Relay Example",
+    "description": "Copy this template and replace the release repository and asset names for your own transport."
+  },
+  "release": {
+    "provider": "github",
+    "repository": "YOUR-OWNER/YOUR-TRANSPORT-REPOSITORY",
+    "tag_prefix": "v",
+    "checksum_asset": "relay-example_checksums.txt",
+    "attestation": "github-actions"
+  },
+  "artifacts": {
+    "native": {
+      "package_id": "relay-example",
+      "capabilities": [
+        "message"
+      ],
+      "permissions": [],
+      "assets": {
+        "linux-amd64": "relay-example_{version}_linux_amd64.ntx",
+        "linux-arm64": "relay-example_{version}_linux_arm64.ntx",
+        "linux-armv7": "relay-example_{version}_linux_armv7.ntx",
+        "darwin-amd64": "relay-example_{version}_darwin_amd64.ntx",
+        "darwin-arm64": "relay-example_{version}_darwin_arm64.ntx",
+        "windows-amd64": "relay-example_{version}_windows_amd64.ntx"
+      }
+    },
+    "browser": {
+      "package_id": "relay-example-wasm",
+      "asset": "relay-example-wasm_{version}_browser.ntx",
+      "runtime": "wasm32",
+      "mode": "loopback-demo",
+      "host_api": 3,
+      "capabilities": [
+        "message"
+      ],
+      "permissions": [],
+      "limitations": [
+        "In-tab loopback demo only; it does not connect to a remote relay."
+      ]
+    }
+  },
+  "flows": {
+    "native": {
+      "inputs": [],
+      "steps": [
+        {
+          "action": "install_disabled",
+          "artifact": "native"
+        },
+        {
+          "action": "enable",
+          "requires_confirmation": true
+        }
+      ]
+    },
+    "browser": {
+      "inputs": [],
+      "steps": [
+        {
+          "action": "install_disabled",
+          "artifact": "browser"
+        },
+        {
+          "action": "enable",
+          "requires_confirmation": true
+        }
+      ]
+    }
+  }
+}

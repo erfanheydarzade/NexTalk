@@ -39,6 +39,20 @@ before they are written; output is reproducible (fixed timestamps), so the
 sha256 NexTalk pins at install is stable. `dist/SHA256SUMS` lists every pin.
 Run it locally or from your own CI; `dist/` is git-ignored.
 
+
+## Easy Install descriptor
+
+The file `easy-install.template.json` shows how a transport describes its
+native and browser artifacts using NexTalk Easy Install v1. Copy it into your
+own transport as `easy-install.json`, replace the repository and asset names,
+and publish the exact release assets plus SHA-256 checksum file.
+
+The browser-side reference helper and its security tests live in
+`../easy-install/`. The descriptor is declarative data: it cannot run shell
+commands or plugin-supplied JavaScript. Installs are disabled first, enabling
+requires separate confirmation, and browser network access is never granted
+by a descriptor.
+
 ## Native vs browser packages
 
 | | `relay-example` | `relay-example-wasm` |

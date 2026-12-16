@@ -51,5 +51,8 @@ jobs:
       - name: Test
         run: go test ./... -v
 
+      - name: Easy Install browser verifier tests
+        run: node --test example-transports/easy-install/installer.test.mjs
+
       - name: Messenger CSP is sealed
         run: node web/tools/seal-csp.mjs --check

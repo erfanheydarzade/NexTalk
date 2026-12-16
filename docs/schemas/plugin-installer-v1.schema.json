@@ -1,0 +1,456 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/erfanheydarzade/NexTalk/main/docs/schemas/plugin-installer-v1.schema.json",
+  "title": "NexTalk Easy Install manifest v1",
+  "description": "Declarative, non-executable installation metadata for NexTalk transport plugins.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "plugin",
+    "release",
+    "artifacts",
+    "flows"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "const": "1"
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "repository",
+        "tag_prefix",
+        "checksum_asset",
+        "attestation"
+      ],
+      "properties": {
+        "provider": {
+          "const": "github"
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "tag_prefix": {
+          "const": "v"
+        },
+        "checksum_asset": {
+          "$ref": "#/$defs/fileName"
+        },
+        "attestation": {
+          "const": "github-actions"
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "native",
+        "browser"
+      ],
+      "properties": {
+        "native": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "package_id",
+            "capabilities",
+            "permissions",
+            "assets"
+          ],
+          "properties": {
+            "package_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "capabilities": {
+              "$ref": "#/$defs/capabilities"
+            },
+            "permissions": {
+              "$ref": "#/$defs/permissions"
+            },
+            "assets": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "linux-amd64",
+                "linux-arm64",
+                "linux-armv7",
+                "darwin-amd64",
+                "darwin-arm64",
+                "windows-amd64"
+              ],
+              "properties": {
+                "linux-amd64": {
+                  "$ref": "#/$defs/versionedAsset"
+                },
+                "linux-arm64": {
+                  "$ref": "#/$defs/versionedAsset"
+                },
+                "linux-armv7": {
+                  "$ref": "#/$defs/versionedAsset"
+                },
+                "darwin-amd64": {
+                  "$ref": "#/$defs/versionedAsset"
+                },
+                "darwin-arm64": {
+                  "$ref": "#/$defs/versionedAsset"
+                },
+                "windows-amd64": {
+                  "$ref": "#/$defs/versionedAsset"
+                }
+              }
+            }
+          }
+        },
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "package_id",
+            "asset",
+            "runtime",
+            "mode",
+            "host_api",
+            "capabilities",
+            "permissions"
+          ],
+          "properties": {
+            "package_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "asset": {
+              "$ref": "#/$defs/versionedAsset"
+            },
+            "runtime": {
+              "const": "wasm32"
+            },
+            "mode": {
+              "enum": [
+                "loopback-demo",
+                "host-network"
+              ]
+            },
+            "host_api": {
+              "type": "integer",
+              "minimum": 3
+            },
+            "capabilities": {
+              "$ref": "#/$defs/capabilities"
+            },
+            "permissions": {
+              "$ref": "#/$defs/permissions"
+            },
+            "limitations": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              }
+            }
+          }
+        }
+      }
+    },
+    "flows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "native",
+        "browser"
+      ],
+      "properties": {
+        "native": {
+          "$ref": "#/$defs/nativeFlow"
+        },
+        "browser": {
+          "$ref": "#/$defs/browserFlow"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fileName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "versionedAsset": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\{version\\}[A-Za-z0-9._-]*\\.ntx$"
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "message",
+          "binary-transfer",
+          "presence",
+          "local-network",
+          "p2p"
+        ]
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "network",
+          "storage"
+        ]
+      }
+    },
+    "routerInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "label",
+        "required",
+        "allow_loopback_http"
+      ],
+      "properties": {
+        "id": {
+          "const": "router_url"
+        },
+        "type": {
+          "const": "router-url"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "required": {
+          "const": true
+        },
+        "allow_loopback_http": {
+          "const": true
+        }
+      }
+    },
+    "nativeStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "artifact"
+          ],
+          "properties": {
+            "action": {
+              "const": "install_disabled"
+            },
+            "artifact": {
+              "const": "native"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "values"
+          ],
+          "properties": {
+            "action": {
+              "const": "set_config"
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "router_url"
+              ],
+              "properties": {
+                "router_url": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "input"
+                  ],
+                  "properties": {
+                    "input": {
+                      "const": "router_url"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "requires_confirmation"
+          ],
+          "properties": {
+            "action": {
+              "const": "enable"
+            },
+            "requires_confirmation": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "router_input"
+          ],
+          "properties": {
+            "action": {
+              "const": "register_identity"
+            },
+            "router_input": {
+              "const": "router_url"
+            }
+          }
+        }
+      ]
+    },
+    "browserStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "artifact"
+          ],
+          "properties": {
+            "action": {
+              "const": "install_disabled"
+            },
+            "artifact": {
+              "const": "browser"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "requires_confirmation"
+          ],
+          "properties": {
+            "action": {
+              "const": "enable"
+            },
+            "requires_confirmation": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "router_input"
+          ],
+          "properties": {
+            "action": {
+              "const": "register_identity"
+            },
+            "router_input": {
+              "const": "router_url"
+            }
+          }
+        }
+      ]
+    },
+    "nativeFlow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputs",
+        "steps"
+      ],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/routerInput"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/nativeStep"
+          }
+        }
+      }
+    },
+    "browserFlow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputs",
+        "steps"
+      ],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/routerInput"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/browserStep"
+          }
+        }
+      }
+    }
+  }
+}
