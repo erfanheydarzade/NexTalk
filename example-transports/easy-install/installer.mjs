@@ -2,6 +2,7 @@ const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SAFE_REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SAFE_VERSIONED_ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]*\\{version\\}[A-Za-z0-9._-]*\\.ntx$/;
 const HEX_SHA256 = /^[a-f0-9]{64}$/i;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const CAPABILITIES = new Set(['message', 'binary-transfer', 'presence', 'local-network', 'p2p']);
@@ -66,7 +67,7 @@ function validateTarget(target, label, browser) {
   if (!Array.isArray(target.permissions) || !target.permissions.every((v) => PERMISSIONS.has(v)) ||
       new Set(target.permissions).size !== target.permissions.length) fail(label + ' has invalid permissions');
   if (browser) {
-    if (!SAFE_ASSET.test(target.asset || '') || !target.asset.includes('{version}') ||
+    if (!SAFE_VERSIONED_ASSET.test(target.asset || '') ||
         target.runtime !== 'wasm32' ||
         !['loopback-demo', 'host-network'].includes(target.mode) ||
         !Number.isInteger(target.host_api) || target.host_api < 3) fail(label + ' is invalid');
@@ -80,8 +81,7 @@ function validateTarget(target, label, browser) {
       'darwin-amd64', 'darwin-arm64', 'windows-amd64'
     ], label + '.assets');
     const required = ['linux-amd64', 'linux-arm64', 'linux-armv7', 'darwin-amd64', 'darwin-arm64', 'windows-amd64'];
-    if (!required.every((key) => SAFE_ASSET.test(target.assets[key] || '') &&
-        target.assets[key].includes('{version}') && target.assets[key].endsWith('.ntx'))) {
+    if (!required.every((key) => SAFE_VERSIONED_ASSET.test(target.assets[key] || ''))) {
       fail(label + ' has an invalid or missing platform asset');
     }
   }
