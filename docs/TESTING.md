@@ -31,6 +31,26 @@ cat dist/SHA256SUMS                      # identical on every build (reproducibl
 cd web/test
 node --test ntx-host.test.mjs            # host sandbox / ABI checks
 node transport-smoke.mjs                 # two identities, message through the WASM extension -> "smoke: ok"
+
+cd ../../example-transports
+node --test test/*.test.mjs              # easy-install publisher tooling: keygen/build/sign/verify
+```
+
+## 4b. Easy install (extension registry)
+```bash
+go test ./internal/ntxreg/ -count=1 -v   # descriptor, signature, keyring, downgrade, escalation
+
+# end to end against a local registry (no network):
+cd example-transports
+node tools/registry.mjs keygen --publisher demo --out /tmp/nxr
+node tools/registry.mjs build --id relay-example --version 1.0.0 --publisher demo \
+  --dist dist/ --url-base http://127.0.0.1:8099/dl/ --out dist/extension.json
+node tools/registry.mjs sign --key-file /tmp/nxr/demo.signing.key dist/extension.json
+(cd dist && python3 -m http.server 8099 &)          # serve the packages + descriptor
+nextalk registry add relay-example http://127.0.0.1:8099/extension.json
+nextalk registry trust demo --key "$(jq -r '.publishers[0].keys[0].public_key' /tmp/nxr/publishers.json)"
+nextalk transport info relay-example                # verified preview, installs nothing
+nextalk transport install relay-example --enable
 ```
 
 ## 5. Browser end-to-end test (headless Chromium)

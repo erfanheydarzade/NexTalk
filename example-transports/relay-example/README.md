@@ -90,6 +90,37 @@ nextalk transport list
 # relay-example  enabled   v1.0.0      caps=[message]
 ```
 
+### Easy install (install by name)
+
+A published extension can also be installed by name, with the publisher's
+signature verified end to end. Build the signed descriptor from the packages
+in `dist/`:
+
+```bash
+# one time: create a publisher key (keep the private half offline)
+node tools/registry.mjs keygen --publisher my-org --out ~/keys
+
+# per release: descriptor from the built packages, then sign it
+node tools/registry.mjs build --id relay-example --version 1.0.0 \
+  --publisher my-org --dist dist/ --url-base https://example.com/downloads/v1.0.0/ \
+  --out dist/extension.json
+node tools/registry.mjs sign --key-file ~/keys/my-org.signing.key dist/extension.json
+```
+
+`build-all.mjs` does both steps automatically when `NTXREG_PUBLISHER`,
+`NTXREG_KEY_FILE` and `NTXREG_URL_BASE` are set. Ship `extension.json`,
+`extension.json.sig` and the public key; users then run:
+
+```bash
+nextalk registry trust my-org --key <base64 public key>   # once, after checking the fingerprint
+nextalk transport install relay-example --enable
+```
+
+The same descriptor installs in a browser (`NexTalk.registry.install`), where
+the `wasm` artifact is selected automatically — which is why the browser
+package keeps its own id (`relay-example-wasm`) as a per-artifact override.
+Standard and trust model: `docs/extension-registry.md` in the NexTalk repo.
+
 ## Two-user local scenario (Alice ↔ Bob, same machine)
 
 ```bash

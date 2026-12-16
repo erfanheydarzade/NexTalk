@@ -1046,6 +1046,37 @@ frames. The RPC has no field for private keys, so a transport cannot receive
 them; FileRelay mailbox registration uses per-user scoped keys that control
 only that mailbox — never identity keys, never decryption.
 
+### Easy install (install by name)
+
+Finding, downloading and checksumming a `.ntx` by hand does not scale. The
+extension registry lets the same install happen by name, with a signature
+chain that survives a compromised mirror:
+
+```bash
+nextalk transport install nextalk-relay --enable     # signed descriptor, verified
+nextalk transport info nextalk-relay                 # preview, installs nothing
+nextalk registry list                                 # what can be installed by name
+nextalk registry trust nextalk --key <base64>         # one-time publisher trust
+```
+
+The client verifies, in order: the publisher's ed25519 signature over the
+descriptor, the artifact's SHA-256 against the signed value, and the package's
+own manifest against the signed promise (a package may promise *less* than its
+descriptor, never more). Only then are the bytes handed to the normal
+installer, which pins the hash and leaves the transport disabled until you
+enable it.
+
+The same descriptor installs in the browser — the tab picks the `wasm`
+artifact — through `NexTalk.registry.install()`:
+
+```js
+await NexTalk.registry.install("nextalk-relay", { enable: true });
+```
+
+Standard, trust model, browser API and publisher tooling:
+[`docs/extension-registry.md`](docs/extension-registry.md). Runnable browser
+story: [`web/registry-demo.html`](web/registry-demo.html).
+
 ---
 
 ## Browser / WebAssembly

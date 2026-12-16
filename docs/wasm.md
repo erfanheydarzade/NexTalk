@@ -395,6 +395,43 @@ state lock across the send). `encrypt` accepts `{ bytes: base64 }`; `decrypt` re
 Browser clients no longer call `SaveClient`, which would write `<id>.json` (private keys)
 to any filesystem the runtime exposes, e.g. under Node.
 
+## Easy install in the browser (API revision 4)
+
+`NexTalk.registry.*` is the browser twin of `nextalk registry` +
+`nextalk transport install <id>`: it installs a transport **by name** from a
+signed descriptor, with the same verification pipeline the CLI runs
+(`internal/ntxreg`, tag-free, tested natively). Standard and trust model:
+[`extension-registry.md`](extension-registry.md).
+
+```
+NexTalk.registry.list()                                  -> { sources: [{ id, url, publisher, name, trusted }] }
+NexTalk.registry.publishers()                            -> { publishers: [{ id, name, keys: [{ id, public_key, status }] }] }
+NexTalk.registry.trust(publisher, keyB64, keyId?)        -> { publisher, key_id, fingerprint }
+NexTalk.registry.untrust(publisher)                      -> { ok }
+NexTalk.registry.exportTrust()                           -> { keyring: "<json>" }
+NexTalk.registry.importTrust(json)                       -> { ok }
+NexTalk.registry.verify(descriptorB64, signatureB64)     -> { ok, id, version, publisher, key_id }
+await NexTalk.registry.info(idOrUrl)                     -> { descriptor: {...}, signed_by }
+await NexTalk.registry.install(idOrUrl, { enable?, allowDowngrade?, platform? })
+                                                         -> { id, name, version, publisher, platform, sha256, enabled, downgraded }
+```
+
+`install` picks the `wasm` artifact (a browser cannot run a process-model
+package), verifies the signature, the artifact SHA-256 and the package manifest
+against the signed promise, then installs through the same `ntxhost.Host` path
+as `NexTalk.transport.install`. The transport is **disabled unless
+`enable === true`**.
+
+A browser has no filesystem, so trust state lives in the tab. `exportTrust()`
+returns the user keyring as JSON; store it next to your
+`NexTalk.transport.export()` blob and pass it back through `importTrust()` on
+the next visit. Neither document contains private keys, but the transport
+export does contain mailbox bearers — encrypt it at rest.
+
+The descriptor and artifact hosts must send CORS headers (GitHub release
+downloads and `raw.githubusercontent.com` do). `web/registry-demo.html` is a
+complete page built on this surface.
+
 ## Where this goes next
 
 - Multiple concurrent identities in one page without export/import

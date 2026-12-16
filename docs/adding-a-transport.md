@@ -106,6 +106,34 @@ Then exercise it for real: attach a mailbox, `send-frame` an encrypted
 frame, `poll` it back through shared dispatch — exactly as
 [`real-scenario.md`](real-scenario.md) scenarios A–C do.
 
+## A.7 Publish it for easy install
+
+A local `.ntx` is enough to install by hand. To let users install by **name**
+(`nextalk transport install my-transport`, or
+`NexTalk.registry.install("my-transport")` in a browser), publish a signed
+install descriptor:
+
+```bash
+# one time: create a publisher key (keep the private half offline)
+nextalk registry keygen my-org --out ~/keys
+
+# per release: build the descriptor from the artifacts, then sign it
+node tools/registry.mjs build --id my-transport --version 1.0.0 \
+  --publisher my-org --dist dist/ --url-base https://example.com/downloads/v1.0.0/ \
+  --out registry/extension.json
+node tools/registry.mjs sign --key-file ~/keys/my-org.signing.key registry/extension.json
+```
+
+Ship `extension.json`, `extension.json.sig` and `publishers.json` (the public
+key) with the release. Users verify the key fingerprint out of band once, run
+`nextalk registry trust my-org --key <base64>`, and install by name forever
+after — including in the browser, where the same descriptor's `wasm` artifact
+is selected automatically.
+
+The full standard — descriptor schema, signature format, trust model,
+verification pipeline and client stories — is
+[`extension-registry.md`](extension-registry.md).
+
 ---
 
 # Part B — Compiled-in transport (core team)

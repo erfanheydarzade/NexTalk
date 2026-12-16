@@ -37,11 +37,46 @@ nextalk transport list
 #   relay-example  disabled  v1.0.0      caps=[message]
 ```
 
-## `transport install <package.ntx> [--enable]`
+## `transport install <package.ntx | id | descriptor-url> [--enable]`
 
-Validates the manifest (fail closed on unknown capabilities/permissions),
-extracts `manifest.json` + entry binary, pins the package hash. New installs
-default to disabled unless `--enable` is passed.
+Three forms:
+
+```bash
+nextalk transport install ./filerelay.ntx      # local package
+nextalk transport install nextalk-relay        # easy install by name
+nextalk transport install https://host/ext.json # descriptor URL
+```
+
+The local form validates the manifest (fail closed on unknown
+capabilities/permissions), extracts `manifest.json` + entry binary, and pins
+the package hash. New installs default to disabled unless `--enable` is passed.
+
+The id and URL forms run the **easy install** pipeline first: they resolve a
+signed descriptor, verify the publisher's ed25519 signature against the local
+keyring, download the artifact for this platform, check its SHA-256 against the
+signed value, and refuse any package whose manifest promises more than the
+descriptor signed. Only then is the package handed to the normal installer.
+Standard, trust model and browser twin: [`extension-registry.md`](extension-registry.md).
+
+| Flag | Meaning |
+|---|---|
+| `--enable` | Enable immediately after install. |
+| `--allow-downgrade` | Permit installing a version older than the installed one. |
+| `--platform <p>` | Pick a different artifact (`wasm`, `linux-arm64`, …). Default: this machine. |
+| `--json` | Machine-readable result on stdout. |
+
+## `transport info <id | descriptor-url>`
+
+Fetches and **verifies** a signed descriptor, then prints what an install
+would install: publisher, signing key, capabilities, permissions, and every
+artifact with its size and URL. Installs nothing.
+
+## `registry ...`
+
+Manages what install-by-name may trust and where it may look:
+`list`, `add`, `remove`, `publishers`, `trust`, `untrust`, `revoke`,
+`keygen`, `verify`. Full reference:
+[`extension-registry.md#7-cli-reference`](extension-registry.md#7-cli-reference).
 
 ## `transport remove <id>`
 
