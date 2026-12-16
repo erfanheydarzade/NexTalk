@@ -25,6 +25,9 @@ Run
 
 Identity state is a `<peerID>.json` file in the process CWD, so every test
 gets its own temporary directory and therefore its own isolated key store.
+The CLI also writes per-identity multimsg stores (`<id>.contexts.np`,
+`.policies.np`, `.deliveries.np`, `.mailbox.np`) into that CWD. All of it lives
+under one scratch root that is deleted when the run ends (NEXTALK_KEEP=1 keeps it).
 """
 
 from __future__ import annotations
@@ -35,9 +38,11 @@ import hmac
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +51,38 @@ EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 
 # Resolved once by build_binary() in setUpModule.
 NEXTALK: str = ""
+
+# One scratch root per run (in the OS temp dir, never inside the repo). Every
+# test gets a sub-directory of it, and the whole root is removed at module
+# teardown. Set NEXTALK_KEEP=1 to keep it for debugging.
+TEST_ROOT: str = ""
+KEEP_FILES = os.environ.get("NEXTALK_KEEP") == "1"
+
+
+def _force_remove(func, path, _exc) -> None:
+    """rmtree error hook: clear read-only bit (Windows) and retry once."""
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+    except OSError:
+        pass
+
+
+def remove_tree(path: str, attempts: int = 5) -> bool:
+    """Delete `path` reliably. Windows AV/indexers can briefly lock files, so
+    retry with a short back-off instead of silently leaving them behind
+    (shutil.rmtree(..., ignore_errors=True) hides exactly that failure)."""
+    for i in range(attempts):
+        if not os.path.exists(path):
+            return True
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=_force_remove)
+        else:
+            shutil.rmtree(path, onerror=_force_remove)
+        if not os.path.exists(path):
+            return True
+        time.sleep(0.1 * (i + 1))
+    return not os.path.exists(path)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -218,8 +255,9 @@ class NexTalkCase(unittest.TestCase):
     """Base class: isolated CWD per test + thin wrappers over the CLI."""
 
     def setUp(self) -> None:
-        self._tmp = tempfile.mkdtemp(prefix="nextalk-test-")
-        self.addCleanup(shutil.rmtree, self._tmp, True)
+        self._tmp = tempfile.mkdtemp(prefix="t-", dir=TEST_ROOT or None)
+        if not KEEP_FILES:
+            self.addCleanup(remove_tree, self._tmp)
 
     # ── raw invocation ──────────────────────────────────────────────────────
 
@@ -934,9 +972,21 @@ class NexTalkWorkerCLI(NexTalkCase):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def setUpModule() -> None:
-    global NEXTALK
+    global NEXTALK, TEST_ROOT
     NEXTALK = build_binary()
+    TEST_ROOT = tempfile.mkdtemp(prefix="nextalk-tests-")
     print(f"testing binary: {NEXTALK}", file=sys.stderr)
+    if KEEP_FILES:
+        print(f"keeping test files in: {TEST_ROOT}", file=sys.stderr)
+
+
+def tearDownModule() -> None:
+    if KEEP_FILES or not TEST_ROOT:
+        return
+    if not remove_tree(TEST_ROOT):
+        left = sum(len(f) for _, _, f in os.walk(TEST_ROOT))
+        print(f"warning: {left} test file(s) could not be removed from {TEST_ROOT}",
+              file=sys.stderr)
 
 
 if __name__ == "__main__":
