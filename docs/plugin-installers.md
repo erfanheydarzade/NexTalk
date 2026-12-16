@@ -78,7 +78,7 @@ FileRelay uses host-network and its trusted host implementation supports message
 6. On the user's Install action, call transport.install(bytes, false). On a separate Enable action, require confirmation and call transport.enable(id).
 7. If registration is listed, require an active identity and a separately submitted router URL. Registration must never happen during page load or package download.
 
-The package remains disabled after a failed or cancelled flow. Retry logic must inspect installed state before updating. A changed package hash is a new trust decision: stop the old runtime, require review again, and do not silently preserve enabled state. Local rollback uses disable and remove. Removing a local plugin cannot delete mailbox data from a separately operated relay.
+The package remains disabled after a failed or cancelled flow. The browser reference helper checks NexTalk.transport.list() before installation and refuses any package ID that is already installed, including an identical version. Easy Install v1 is not an update mechanism: remove the existing plugin explicitly before a fresh reviewed installation. A future upgrade flow must be separately specified, must stop the old runtime, verify the new hash and require fresh consent; it must not silently preserve enabled state. Local rollback uses disable and remove. Removing a local plugin cannot delete mailbox data from a separately operated relay.
 
 ## Secret handling
 

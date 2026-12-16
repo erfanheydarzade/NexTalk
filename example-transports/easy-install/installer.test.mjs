@@ -67,6 +67,7 @@ function mockHost(overrides = {}) {
   const NexTalk = {
     version: () => ({ version: 'test', api: 3 }),
     transport: {
+      list: () => ({ transports: overrides.installedTransports || [] }),
       inspect: () => ({
         id: 'filerelay',
         version: '2.0.0',
@@ -98,6 +99,19 @@ test('prepare verifies checksum and embedded package metadata without side effec
   assert.equal(prepared.preview.packageId, 'filerelay');
   assert.equal(prepared.preview.mode, 'host-network');
   assert.equal(calls.length, 0, 'prepare must not install, enable or register');
+});
+
+test('refuses to overwrite an already installed package ID', async () => {
+  const bytes = new TextEncoder().encode('fake package bytes');
+  const { NexTalk, calls } = mockHost({
+    installedTransports: [{ id: 'filerelay', version: '1.0.0', hash: '0'.repeat(64), enabled: true }]
+  });
+  const installer = createEasyInstaller(NexTalk, { cryptoObject: webcrypto, hostNetworkAdapters: ['filerelay'] });
+  await assert.rejects(
+    () => installer.prepareBrowser(recipe, bytes, digest(bytes), '2.0.0'),
+    /already installed.*never overwrites or updates/
+  );
+  assert.equal(calls.length, 0, 'an existing package must not be changed');
 });
 
 test('rejects a checksum mismatch before package inspection', async () => {

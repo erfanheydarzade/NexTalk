@@ -190,7 +190,8 @@ export function createEasyInstaller(NexTalk, options = {}) {
   if (!NexTalk || !NexTalk.transport ||
       typeof NexTalk.transport.inspect !== 'function' ||
       typeof NexTalk.transport.install !== 'function' ||
-      typeof NexTalk.transport.enable !== 'function') fail('NexTalk transport API revision 3 is required');
+      typeof NexTalk.transport.enable !== 'function' ||
+      typeof NexTalk.transport.list !== 'function') fail('NexTalk transport API revision 3 is required');
   if (!cryptoObject || !cryptoObject.subtle) fail('Web Crypto SHA-256 is required');
 
   const hostNetworkAdapters = new Set(options.hostNetworkAdapters || []);
@@ -227,6 +228,15 @@ export function createEasyInstaller(NexTalk, options = {}) {
         !sameSet(info.permissions, browser.permissions) ||
         (typeof info.hash === 'string' && info.hash.toLowerCase() !== hash)) {
       fail('embedded package manifest does not match easy-install.json');
+    }
+
+    // v1 is install-only, not an update mechanism. Refuse an existing ID even
+    // when the bytes match; upgrades require an explicit, separately reviewed
+    // workflow so a stale tab cannot replace an installed plugin silently.
+    const installed = unwrap(NexTalk.transport.list(), 'installed package list');
+    if (!Array.isArray(installed.transports)) fail('host returned an invalid installed package list');
+    if (installed.transports.some((item) => item && item.id === info.id)) {
+      fail('package ID is already installed; Easy Install v1 never overwrites or updates installed packages. Remove it explicitly first');
     }
 
     const handle = Object.freeze({
