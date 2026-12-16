@@ -23,6 +23,7 @@ func Register(parent *cobra.Command, _ *core.Engine, _ config.Config) {
 	group.AddCommand(
 		listCommand(),
 		installCommand(),
+		infoCommand(),
 		removeCommand(),
 		enableCommand(),
 		disableCommand(),
@@ -46,10 +47,12 @@ func Register(parent *cobra.Command, _ *core.Engine, _ config.Config) {
 
 func openDeps(cmd *cobra.Command) *transportops.Deps {
 	dir, _ := cmd.Flags().GetString("transports-dir")
+	regDir, _ := cmd.Flags().GetString("registry-dir")
 	jsonMode, _ := cmd.Flags().GetBool("json")
 	showSecrets, _ := cmd.Flags().GetBool("show-secrets")
 	return &transportops.Deps{
 		TransportsDir: dir,
+		RegistryDir:   regDir,
 		Stdout:        cmd.OutOrStdout(),
 		Stderr:        cmd.ErrOrStderr(),
 		JSON:          jsonMode,
@@ -59,6 +62,9 @@ func openDeps(cmd *cobra.Command) *transportops.Deps {
 
 func withDir(c *cobra.Command) {
 	c.Flags().String("transports-dir", "", "transports directory (default: user config)")
+	// Only the registry-aware commands read this; registering it on every
+	// transport command keeps the flag surface uniform.
+	c.Flags().String("registry-dir", "", "extension registry state directory (default: user config)")
 }
 
 // withJSON adds the machine-output and secret-visibility flags.
@@ -82,16 +88,49 @@ func listCommand() *cobra.Command {
 }
 
 func installCommand() *cobra.Command {
-	var enable bool
+	var (
+		enable, allowDowngrade bool
+		platform               string
+	)
 	c := &cobra.Command{
-		Use:   "install <package.ntx>",
-		Short: "Install a transport package",
-		Args:  cobra.ExactArgs(1),
+		Use:   "install <package.ntx | id | descriptor-url>",
+		Short: "Install a transport package (local file, registry id or descriptor URL)",
+		Long: `Install a transport package.
+
+Three forms:
+  nextalk transport install ./filerelay.ntx        # local package
+  nextalk transport install nextalk-relay          # easy install: signed descriptor
+  nextalk transport install https://host/ext.json  # descriptor URL
+
+The last two verify the publisher's ed25519 signature, the artifact hash and
+the package manifest before anything is installed. See
+docs/extension-registry.md for the standard.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if transportops.IsRegistryTarget(args[0]) {
+				return transportops.InstallFromRegistry(openDeps(cmd), args[0], enable, allowDowngrade, platform)
+			}
 			return transportops.Install(openDeps(cmd), args[0], enable)
 		},
 	}
 	c.Flags().BoolVar(&enable, "enable", false, "enable immediately after install")
+	c.Flags().BoolVar(&allowDowngrade, "allow-downgrade", false, "allow installing a version older than the installed one")
+	c.Flags().StringVar(&platform, "platform", "", "artifact platform to download (default: this machine; wasm in the browser)")
+	withDir(c)
+	withJSON(c)
+	return c
+}
+
+// infoCommand previews a signed descriptor without installing anything.
+func infoCommand() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "info <id | descriptor-url>",
+		Short: "Show what an easy install would install (verifies the signature)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return transportops.InfoFromRegistry(openDeps(cmd), args[0])
+		},
+	}
 	withDir(c)
 	withJSON(c)
 	return c
