@@ -151,14 +151,21 @@ NexTalk Core (keys, encrypt, frame) --FrameTransport RPC--> filerelay-bridge
   (own courier key, router resolve, pre-signed FileRelay bodies) --> shard/router
 ```
 
-- Bridge lives in `NexTalk-FileRelay/transports/filerelay/` (manifest +
-  Go bridge). Zero FileRelay storage/router code enters NexTalk core.
+- Native bridge lives in `NexTalk-FileRelay/transports/filerelay/` (manifest
+  + Go bridge). Zero FileRelay storage/router implementation enters NexTalk
+  core.
 - Capabilities: `message` + `binary-transfer`, both live: files are E2E
-  encrypted whole-file by `internal/filetransfer`, chunked opaquely, and
-  driven through the `FileTransport` xfer ops (see `docs/real-scenario.md`).
-- Core passes per-call: opaque frame, recipient pub, mailbox bearers, URLs.
-  Never keys. Shard sees courier sender binding + opaque envelopes;
-  burn-after-read, TTL, quotas unchanged server-side.
+  encrypted by `internal/filetransfer`, chunked opaquely, and driven through
+  the `FileTransport` xfer ops (see `docs/real-scenario.md`).
+- Core passes per-call: opaque frames, recipient public keys, mailbox
+  bearers, and URLs — never identity private keys.
+- Browser exception: the `.wasm` package with manifest ID `filerelay` is
+  dispatched by `internal/transport/manager.go` to the built-in
+  `FileRelayHTTPTransport`; the WASM entry is not the network client. In a
+  browser build, Go `net/http` uses the browser Fetch path for FileRelay's
+  HTTP/NanoPack API. Network access is therefore host-mediated and limited
+  to this first-party integration; generic WASM extensions do not receive
+  sockets or `fetch` imports.
 
 ## 7.1 Unified relay model (one relay for messages, another for files)
 
