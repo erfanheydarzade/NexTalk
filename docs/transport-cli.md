@@ -65,6 +65,33 @@ Standard, trust model and browser twin: [`extension-registry.md`](extension-regi
 | `--platform <p>` | Pick a different artifact (`wasm`, `linux-arm64`, …). Default: this machine. |
 | `--json` | Machine-readable result on stdout. |
 
+## `transport easy-install <id | descriptor-url>`
+
+Verify, install, configure, enable and register in one command. Everything
+`transport install <id>` checks is checked here; on top of it the command
+stores the router URL, enables the transport and (with `--identity`) registers
+that identity with the Router and attaches its mailbox.
+
+```bash
+nextalk transport easy-install nextalk-relay \
+    --router https://router.example.com --identity <peer-id>
+```
+
+| Flag | Meaning |
+|---|---|
+| `--router <url>` | Stored as `router_url` and used for registration. https only (http for localhost). |
+| `--identity, -i <id>` | Register this local identity and attach its mailbox. Requires enable. |
+| `--config <json>` | JSON object merged into the transport config (`--router` wins on `router_url`). |
+| `--no-enable` | Install only; leave disabled. Cannot be combined with `--identity`. |
+| `--allow-downgrade`, `--platform` | As for `install`. |
+| `--yes, -y` | Skip the confirmation prompt. Prompting only happens on a terminal; `--json` and piped stdin never prompt. |
+| `--json` | One result document on stdout: `id`, `version`, `sha256`, `completed[]`, `enabled`, `registered`, `attached`, `registration{}`. |
+
+If config/register fails, the verified install is kept and the error names the
+command that finishes the job (`transport config …` / `transport
+register-identity …`). Full flow and failure table:
+[`extension-registry.md` §5.1b](extension-registry.md).
+
 ## `transport info <id | descriptor-url>`
 
 Fetches and **verifies** a signed descriptor, then prints what an install
