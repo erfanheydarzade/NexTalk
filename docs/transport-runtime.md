@@ -221,24 +221,38 @@ nextalk transport xfer-recv <id> -i <peer> --from <peer> (--ticket <base64> | --
 - Rate limits stay server-side (shard) — courier key is rate-limited as one sender.
 - Signing/permission `identity-keys` does not exist and must never be added
   without a design amendment.
-- WASM modules run under wazero with no WASI, no sockets, no filesystem —
-  only linear memory and an optional `ntx.log` import.
+- Generic WASM modules run with no WASI, sockets, or filesystem imports —
+  only linear memory and an optional `ntx.log` import. Native builds use
+  wazero; the browser build uses the browser's WebAssembly engine through
+  NexTalk's JS host.
 
 ## 10. WASM transports
 
-`.ntx` packages whose manifest `entry` ends in `.wasm` run in-process under
-wazero instead of spawning. The function-call ABI (see `internal/transport/wasm.go`
-header) passes blobs as `(ptr,len)` pairs; data returns pack `(ptr<<32|len)`
-u64; the core copies results out immediately so modules may reuse static
-out-regions. v1 fits queue-model `message` transports; socket-needing
-transports use the process model. `TestWASMInstallToRun` proves
-package → install → run → send/poll with a hand-assembled module (the
-assembler in `wasm_*_test.go` doubles as the ABI reference implementation).
+Generic `.ntx` packages whose manifest `entry` ends in `.wasm` run in-process
+rather than spawning a native process. The function-call ABI (see
+`internal/transport/wasm.go` and `web/wasm/ntx-host.js`) passes blobs as
+`(ptr,len)` pairs; data returns pack `(ptr<<32|len)` u64; the host copies
+results out immediately. ABI v1 is intentionally queue-oriented: the module
+has no network, filesystem, or process imports. A transport needing direct
+network access should use the process model or a separately reviewed,
+first-party host adapter.
+
+**First-party FileRelay exception:** `Manager.spawn` recognises a WASM
+package whose manifest ID is exactly `filerelay` and creates
+`NewFileRelayHTTPTransport` instead of executing the WASM entry. That Go
+adapter speaks FileRelay's HTTP/NanoPack API; in browser builds its
+`net/http` calls use the browser Fetch implementation. This is the
+host-mediated network path documented in §7, and it is not a general
+permission for arbitrary WASM modules to access the network. The package
+manifest still declares the `network` permission and the manager validates
+its package integrity before selecting the adapter.
+
+`TestWASMInstallToRun` covers the generic queue-model WASM runtime with a
+hand-assembled module (the test assembler doubles as the ABI reference
+implementation).
 
 ## 11. Roadmap (remaining)
 
-- FileRelay `binary-transfer` over WASM (ABI has room; needs socket-capable
-  WASI story — deliberately out of v1).
 - Optional transport signing keys (upgrade from hash-pinning to signatures).
 - `send-multi` fan-out over external transports (receive path is done;
   sending needs a Relay-compatible fan-out sender).
