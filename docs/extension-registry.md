@@ -257,6 +257,52 @@ the built-in `nextalk` key, the `linux-amd64` artifact was downloaded, its
 SHA-256 matched the signed value, its manifest was checked against the signed
 promise, and the bytes were installed and pinned.
 
+### 5.1b CLI — one-command setup (`easy-install`)
+
+`transport install <id>` stops at "installed". To actually *use* a transport
+you also had to store its router URL, enable it and register your identity.
+`easy-install` chains all of it:
+
+```console
+$ nextalk transport easy-install nextalk-relay \
+      --router https://router.example.com --identity 3fa9…c1
+NexTalk Relay v1.4.0 (nextalk-relay) — signed by "nextalk" (key nextalk-1)
+  capabilities [relay]
+  permissions  [network]
+  plan: install → enable → configure router → register identity
+Install nextalk-relay v1.4.0 from "nextalk"? [y/N] y
+✓ Installed "nextalk-relay" v1.4.0 (9f2c1a…).
+✓ Config stored (router_url etc.).
+✓ Identity 3fa9…c1 registered with the Router.
+[i] Ready. Peers can now reach you. Next: `peer connect <peer>`.
+```
+
+Order matters and is fixed: **verify → confirm → install → config → enable →
+register**. The config is written *before* anything can start, because a
+transport reads it only at start. Registration needs a running transport, so
+it comes last.
+
+Failure semantics:
+
+| Stage | If it fails |
+|---|---|
+| verify / install | All-or-nothing. Nothing is written. Same rules as §4. |
+| config / register / attach | The verified, pinned install is **kept** (deleting a good download helps nobody). The command exits non-zero, the `--json` result shows what finished (`completed`), and the error prints the exact command that finishes the job. |
+
+Rules it enforces up front, before touching the network: the target must be a
+registry id or https descriptor URL (not a local file); `--router` must be
+https (plain http only for `localhost`/loopback); `--config` must be a JSON
+object; `--identity` cannot be combined with `--no-enable`.
+
+It does **not** add trust. An unknown publisher fails with the exact
+`nextalk registry trust …` command to run, as in §5.2. The confirmation prompt
+(skipped with `--yes`, with `--json`, or when stdin is not a terminal) shows
+the publisher, signing key, capabilities and permissions *from the verified
+descriptor*, and an empty answer means no.
+
+In the interactive shell the same operation is
+`transport easy-install <id> [--router …] [--register | --identity …]`.
+
 ### 5.2 CLI — the publisher is not trusted yet
 
 ```console
@@ -441,6 +487,9 @@ changes.
 nextalk transport install <package.ntx | id | descriptor-url> [--enable]
                           [--allow-downgrade] [--platform <p>]
 nextalk transport info <id | descriptor-url>
+nextalk transport easy-install <id | descriptor-url> [--router <https-url>]
+                          [--identity <peer-id>] [--config <json>] [--no-enable]
+                          [--allow-downgrade] [--platform <p>] [--yes]
 
 nextalk registry list
 nextalk registry add <id> <descriptor-url> [--publisher <id>]

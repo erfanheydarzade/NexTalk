@@ -1069,6 +1069,14 @@ nextalk registry list                                 # what can be installed by
 nextalk registry trust nextalk --key <base64>         # one-time publisher trust
 ```
 
+Or do the whole setup — verify, install, store the router URL, enable, register
+your identity and attach the mailbox — in one command:
+
+```bash
+nextalk transport easy-install nextalk-relay \
+    --router https://router.example.com --identity <peer-id>
+```
+
 The client verifies, in order: the publisher's ed25519 signature over the
 descriptor, the artifact's SHA-256 against the signed value, and the package's
 own manifest against the signed promise (a package may promise *less* than its

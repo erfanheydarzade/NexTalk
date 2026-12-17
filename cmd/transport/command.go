@@ -24,6 +24,7 @@ func Register(parent *cobra.Command, _ *core.Engine, _ config.Config) {
 		listCommand(),
 		installCommand(),
 		infoCommand(),
+		easyInstallCommand(),
 		removeCommand(),
 		enableCommand(),
 		disableCommand(),
@@ -116,6 +117,54 @@ docs/extension-registry.md for the standard.`,
 	c.Flags().BoolVar(&enable, "enable", false, "enable immediately after install")
 	c.Flags().BoolVar(&allowDowngrade, "allow-downgrade", false, "allow installing a version older than the installed one")
 	c.Flags().StringVar(&platform, "platform", "", "artifact platform to download (default: this machine; wasm in the browser)")
+	withDir(c)
+	withJSON(c)
+	return c
+}
+
+// easyInstallCommand is the one-shot setup: verify, install, configure,
+// enable and (optionally) register an identity.
+func easyInstallCommand() *cobra.Command {
+	var (
+		p   transportops.EasyInstallParams
+		yes bool
+	)
+	c := &cobra.Command{
+		Use:   "easy-install <id | descriptor-url>",
+		Short: "Verify, install, configure, enable and register a transport in one command",
+		Long: `Do the whole setup in one command.
+
+  nextalk transport easy-install nextalk-relay \
+      --router https://router.example.com --identity <peer-id>
+
+Steps, in order: verify the signed descriptor -> install the verified package
+-> store router_url/config -> enable -> register the identity and attach its
+mailbox. The first three follow the same rules as "transport install <id>"
+(signature, artifact hash and manifest are all checked before anything is
+written). Later steps are best-effort: if one fails the verified install is
+kept and the error names the command that finishes the job.
+
+The publisher must already be trusted ("nextalk registry trust"); nothing is
+trusted implicitly. Without --yes you are asked to confirm the publisher and
+the permissions the package requests.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p.Target = args[0]
+			d := openDeps(cmd)
+			if !yes && !d.JSON && stdinIsTerminal() {
+				d.Confirm = askYesNo(cmd)
+			}
+			_, err := transportops.EasyInstall(d, p)
+			return err
+		},
+	}
+	c.Flags().StringVar(&p.Router, "router", "", "Router URL stored as router_url (https; http only for localhost)")
+	c.Flags().StringVar(&p.Config, "config", "", "extra JSON object merged into the transport config")
+	c.Flags().StringVarP(&p.Identity, "identity", "i", "", "register this local identity with the Router and attach its mailbox")
+	c.Flags().BoolVar(&p.NoEnable, "no-enable", false, "install but leave the transport disabled")
+	c.Flags().BoolVar(&p.AllowDowngrade, "allow-downgrade", false, "allow installing a version older than the installed one")
+	c.Flags().StringVar(&p.Platform, "platform", "", "artifact platform to download (default: this machine)")
+	c.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
 	withDir(c)
 	withJSON(c)
 	return c

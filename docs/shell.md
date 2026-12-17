@@ -76,7 +76,9 @@ Same operations as `nextalk transport ...`:
 | Command | Does |
 |---|---|
 | `transport list [--json]` | installed transports, enabled/running/caps |
-| `transport install <package.ntx> [--enable]` | validate, extract, hash-pin |
+| `transport install <package.ntx \| id \| url> [--enable] [--allow-downgrade] [--platform p]` | validate, extract, hash-pin; ids/URLs run the signed easy-install pipeline |
+| `transport info <id \| url>` | verify a signed descriptor and show what would be installed |
+| `transport easy-install <id \| url> [--router u] [--register \| --identity id] [--no-enable]` | verify → install → config → enable → register identity, in one go |
 | `transport remove <id>` | confirm, then stop/delete/forget |
 | `transport enable\|disable <id>` | flip the enabled flag (disable stops) |
 | `transport status [id]` | one transport, or every running one |

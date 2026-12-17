@@ -18,13 +18,11 @@ func BuiltinKeyring() *Keyring {
 			ID:   "nextalk",
 			Name: "NexTalk Project",
 			Keys: []Key{
-				// The maintainer adds the release-signing public key here after
-				// running `nextalk registry keygen`. Until then the publisher is
-				// present but has no active key, and installs stop with a clear
-				// "not trusted" message that names the exact command to run.
-				//
-				// Example:
-				//   {ID: "nextalk-2026-01", PublicKey: "<base64>", Status: KeyActive},
+				{
+					ID:        "nextalk-2026-01",
+					PublicKey: "WlEhKKrjMfbRPtqbKqtKUoJUlcmkzp8Gc4ZDBIVuIa4=",
+					Status:    KeyActive,
+				},
 			},
 		},
 	}
