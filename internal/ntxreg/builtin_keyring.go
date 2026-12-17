@@ -12,23 +12,21 @@ package ntxreg
 // Key rotation is additive: append a new key id and leave the old one active
 // until every published descriptor has been re-signed, then mark it revoked.
 func BuiltinKeyring() *Keyring {
-	kr := NewKeyring()
-	kr.Publishers = []Publisher{
-		{
-			ID:   "nextalk",
-			Name: "NexTalk Project",
-			Keys: []Key{
-				// The maintainer adds the release-signing public key here after
-				// running `nextalk registry keygen`. Until then the publisher is
-				// present but has no active key, and installs stop with a clear
-				// "not trusted" message that names the exact command to run.
-				//
-				// Example:
-				//   {ID: "nextalk-2026-01", PublicKey: "<base64>", Status: KeyActive},
-			},
-		},
-	}
-	return kr
+    kr := NewKeyring()
+    kr.Publishers = []Publisher{
+        {
+            ID:   "nextalk",
+            Name: "NexTalk Project",
+            Keys: []Key{
+                {
+                    ID:        "nextalk-2026-01",
+                    PublicKey: "WlEhKKrjMfbRPtqbKqtKUoJUlcmkzp8Gc4ZDBIVuIa4=",
+                    Status:    KeyActive,
+                },
+            },
+        },
+    }
+    return kr
 }
 
 // MergeKeyrings overlays user on top of base. User entries win on the same
