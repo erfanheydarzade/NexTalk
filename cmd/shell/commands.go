@@ -125,13 +125,56 @@ func buildRegistry() *shellcmd.Registry {
 			_, err := transportops.List(depsFor(ctx))
 			return err
 		}))
-	submit("transport install", tf("install", "Install a transport package (.ntx)", "<package.ntx>", []shellcmd.Flag{
+	submit("transport install", tf("install", "Install a transport (.ntx file, registry id or descriptor URL)", "<package.ntx | id | url>", []shellcmd.Flag{
 		{Name: "enable", Usage: "enable immediately after install", IsBool: true},
+		{Name: "allow-downgrade", Usage: "allow installing an older signed version (registry installs)", IsBool: true},
+		{Name: "platform", Usage: "artifact platform to download (registry installs; default: this machine)"},
 	}, func(ctx *shellcmd.Context) error {
-		if err := ctx.Need(0, "package path"); err != nil {
+		if err := ctx.Need(0, "package path, id or descriptor URL"); err != nil {
 			return err
 		}
+		if transportops.IsRegistryTarget(ctx.Args[0]) {
+			return transportops.InstallFromRegistry(depsFor(ctx), ctx.Args[0],
+				ctx.Bool("enable"), ctx.Bool("allow-downgrade"), ctx.Get("platform"))
+		}
 		return transportops.Install(depsFor(ctx), ctx.Args[0], ctx.Bool("enable"))
+	}))
+	submit("transport info", tf("info", "Show what an easy install would install (verifies the signature)", "<id | url>", nil,
+		func(ctx *shellcmd.Context) error {
+			if err := ctx.Need(0, "id or descriptor URL"); err != nil {
+				return err
+			}
+			return transportops.InfoFromRegistry(depsFor(ctx), ctx.Args[0])
+		}))
+	submit("transport easy-install", tf("easy-install", "Verify, install, configure, enable and register in one go", "<id | url>", []shellcmd.Flag{
+		{Name: "router", Usage: "Router URL stored as router_url (https)"},
+		{Name: "config", Usage: "extra JSON object merged into the transport config"},
+		{Name: "identity", Usage: "register this identity with the Router and attach its mailbox (default: the active identity, with --register)"},
+		{Name: "register", Usage: "register the active identity (`use identity <id>`) after install", IsBool: true},
+		{Name: "no-enable", Usage: "install but leave the transport disabled", IsBool: true},
+		{Name: "allow-downgrade", Usage: "allow installing an older signed version", IsBool: true},
+		{Name: "platform", Usage: "artifact platform to download (default: this machine)"},
+	}, func(ctx *shellcmd.Context) error {
+		if err := ctx.Need(0, "id or descriptor URL"); err != nil {
+			return err
+		}
+		identity := ctx.Get("identity")
+		if identity == "" && ctx.Bool("register") {
+			if ctx.Session == nil || ctx.Session.Identity == "" {
+				return fmt.Errorf("no identity: use `use identity <id>` first or pass --identity")
+			}
+			identity = ctx.Session.Identity
+		}
+		_, err := transportops.EasyInstall(depsFor(ctx), transportops.EasyInstallParams{
+			Target:         ctx.Args[0],
+			Platform:       ctx.Get("platform"),
+			AllowDowngrade: ctx.Bool("allow-downgrade"),
+			NoEnable:       ctx.Bool("no-enable"),
+			Router:         ctx.Get("router"),
+			Config:         ctx.Get("config"),
+			Identity:       identity,
+		})
+		return err
 	}))
 	submit("transport remove", tf("remove", "Remove an installed transport", "<id>", nil,
 		func(ctx *shellcmd.Context) error {
