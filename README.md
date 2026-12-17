@@ -29,6 +29,8 @@ cmd/
   proxy/            → Legacy Proxy transport command + registration
   shell/              → shell launcher
   transports/       → Transport auto-registration via side-effect imports
+  transport/        → `nextalk transport ...`: runtime management of external transport modules
+  registrycmd/      → `nextalk registry ...`: trust and discovery side of the easy-install standard
   
 core/               → Protocol engine: handshake orchestration, session management
 crypto/             → Cryptographic primitives: keys, ratchet, AEAD, HKDF
@@ -45,6 +47,14 @@ internal/
     worker/         → Cloudflare Worker adapter
     proxy/          → Legacy adapter; not compatible with current relay.Relay
   mailbox/          → Persistent mailbox storage and legacy-store migration
+  binstore/         → Shared on-disk format for NexTalk's local stores
+  buildinfo/        → Version metadata stamped in at build time
+  dispatch/         → Single shared receive path for every transport (built-in and external)
+  frame/            → Standard payload framing used by every transport
+  groupchat/        → Shared multi-recipient commands (`context`, `send-multi`, ...)
+  ntxreg/           → Built-in publisher keyring for the extension registry
+  shellcmd/         → Command framework behind the interactive shell
+  ui/               → Shared terminal-color helpers
   multimsg/         → Message contexts, fan-out, and recipient policies
   filetransfer/     → Encrypted file-transfer manifests, tickets, and chunks
   transport/        → External `.ntx` installer, runtime, RPC, and WASM support
@@ -78,7 +88,7 @@ envelopes) differs per transport; see [Wire Formats](#wire-formats) below.
 Each peer has a long-term identity composed of:
 
 - **Ed25519** keypair — classical signing, used for handshake signature verification
-- **Dilithium3 (ML-DSA)** keypair — post-quantum signing (CIRCL mode3)
+- **Dilithium3** keypair — post-quantum signing (CIRCL `sign/dilithium/mode3`, i.e. the pre-standard CRYSTALS-Dilithium scheme, not the final FIPS 204 ML-DSA)
 - Canonical **Peer ID** = `base58( Ed25519Public ‖ SHA3-256(DilithiumPublic) )`
 
 The Peer ID is stable across sessions and encodes both classical and post-quantum identity material.
@@ -211,7 +221,7 @@ bytes rather than ASCII digits:
 | 1 | `SenderID` | sender's peer ID |
 | 2 | `RatchetKey` | sender's current ratchet DH public key |
 | 3 | `Nonce` | message counter, `uint64` big-endian |
-| 4 | `Ciphertext` | ChaCha20-Poly1305 ciphertext |
+| 4 | `Ciphertext` | XChaCha20-Poly1305 ciphertext |
 | 5 | `Tag` | HMAC-SHA3-256 over the canonical form of fields 1–4 |
 
 Fields 1–4 are exactly what the HMAC authenticates, so the canonical payload is
