@@ -17,11 +17,13 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/erfanheydarzade/NexTalk/internal/datadir"
 	"github.com/erfanheydarzade/nanopack"
 )
 
 // Save atomically writes records as one enveloped nanopack frame.
 func Save(path string, schemaID byte, records [][]byte) error {
+	path = datadir.Path(path)
 	body := make([]byte, 0, 64)
 	body = binary.AppendUvarint(body, uint64(len(records)))
 	for _, r := range records {
@@ -45,6 +47,7 @@ func Save(path string, schemaID byte, records [][]byte) error {
 // Load reads a store file written by Save. Returns os.ErrNotExist-wrapped
 // absence via ErrNotExist so callers can fall back to legacy formats.
 func Load(path string, schemaID byte) ([][]byte, error) {
+	path = datadir.Path(path)
 	frame, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -87,6 +90,7 @@ func Load(path string, schemaID byte) ([][]byte, error) {
 
 // Exists reports whether the store file is present.
 func Exists(path string) bool {
+	path = datadir.Path(path)
 	_, err := os.Stat(path)
 	return err == nil
 }

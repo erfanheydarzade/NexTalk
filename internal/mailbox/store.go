@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/erfanheydarzade/NexTalk/internal/binstore"
+	"github.com/erfanheydarzade/NexTalk/internal/datadir"
 	"github.com/erfanheydarzade/nanopack"
 )
 
@@ -256,7 +257,7 @@ func Load(identityID string) (*Store, error) {
 	// Legacy JSON migration: read old format, persist in the new one so the
 	// migration happens exactly once. A failed migration write still yields
 	// the loaded state.
-	data, err := os.ReadFile(legacyFileFor(identityID))
+	data, err := os.ReadFile(datadir.Path(legacyFileFor(identityID)))
 	if os.IsNotExist(err) {
 		return s, nil // genuinely fresh mailbox
 	}

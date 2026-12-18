@@ -1,11 +1,9 @@
 // Package contacts implements NexTalk's contacts book.
 //
-// Contacts are just human-friendly aliases for peer IDs — they carry no
-// identity secrets (no keys, no sessions) — so unlike a client profile
-// (client.Client, persisted to <id>.json) they have no reason to be scoped
-// to, or gated behind, any single local identity. The book is therefore a
-// single global store shared by every profile on the machine and usable
-// without loading (or even having) an active client.
+// Contacts are human-friendly aliases for peer IDs. They contain no key
+// material, but are scoped to the active data directory so separate NexTalk
+// profiles can keep independent address books. The store is usable before
+// any identity is initialized.
 package contacts
 
 import (
@@ -15,10 +13,11 @@ import (
 	"os"
 
 	"github.com/erfanheydarzade/NexTalk/internal/binstore"
+	"github.com/erfanheydarzade/NexTalk/internal/datadir"
 	"github.com/erfanheydarzade/nanopack"
 )
 
-// storeFile is the on-disk location of the global contacts book (nanopack
+// storeFile is the on-disk location of the contacts book (nanopack
 // binary via internal/binstore). legacyFile is the pre-nanopack JSON path,
 // still READ for migration; new writes always go to storeFile.
 const (
@@ -37,7 +36,7 @@ type Contact struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// Store is the in-memory global contacts book, persisted to storeFile.
+// Store is the in-memory contacts book, persisted to storeFile.
 type Store struct {
 	Contacts map[string]Contact `json:"contacts"`
 }
@@ -72,7 +71,7 @@ func (c *contactBin) UnmarshalBinID(fields []nanopack.FieldID) error {
 	return nil
 }
 
-// Load reads the global contacts book from disk. If neither storeFile nor
+// Load reads the active profile contacts book from disk. If neither storeFile nor
 // the legacy JSON file exists yet (first run), it returns a ready, empty
 // Store rather than an error — callers don't need any "identity
 // initialised" precondition to use it.
@@ -93,7 +92,7 @@ func Load() (*Store, error) {
 
 	// Legacy JSON migration: read old format, then persist in the new one
 	// so the migration happens exactly once.
-	data, err := os.ReadFile(legacyFile)
+	data, err := os.ReadFile(datadir.Path(legacyFile))
 	if os.IsNotExist(err) {
 		return &Store{Contacts: make(map[string]Contact)}, nil
 	}
@@ -203,7 +202,7 @@ func (s *Store) Get(name string) (Contact, error) {
 // Resolve returns the UserID for nameOrID, or nameOrID itself if it isn't a
 // known contacts alias. This lets any command (or transport) accept either a
 // friendly name or a raw peer ID interchangeably — regardless of which
-// client profile (if any) is currently active.
+// profile (if any) is currently active.
 func (s *Store) Resolve(nameOrID string) string {
 	if s.Contacts != nil {
 		if contact, ok := s.Contacts[nameOrID]; ok {

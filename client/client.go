@@ -8,9 +8,10 @@
 // persistence (disk I/O).  Protocol logic is delegated to the embedded
 // *core.Engine; Client never touches crypto primitives directly.
 //
-// Contacts are NOT owned by Client — they live in internal/contacts as a
-// single global store shared across every profile on the machine, so the
-// contact book can be managed with or without an active/loaded client.
+// Contacts are NOT owned by Client — they live in internal/contacts and
+// follow the active data directory. Each profile gets its own book; legacy
+// no-profile mode keeps the historical working-directory location. Contacts
+// can be managed with or without an active/loaded client.
 package client
 
 import (
@@ -21,6 +22,7 @@ import (
 
 	"github.com/erfanheydarzade/NexTalk/core"
 	"github.com/erfanheydarzade/NexTalk/crypto"
+	"github.com/erfanheydarzade/NexTalk/internal/datadir"
 	"golang.org/x/crypto/ed25519"
 )
 
@@ -80,7 +82,7 @@ func NewClient() *Client {
 
 // LoadClient reads a persisted client from <id>.json and re-injects the engine.
 func LoadClient(id string) (*Client, error) {
-	filename := fmt.Sprintf("%s.json", id)
+	filename := datadir.Path(fmt.Sprintf("%s.json", id))
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
@@ -120,7 +122,7 @@ func SaveClient(cl *Client) {
 	if cl.ephemeral {
 		return // caller (wasm bridge) owns persistence; never touch a filesystem
 	}
-	filename := fmt.Sprintf("%s.json", cl.Id)
+	filename := datadir.Path(fmt.Sprintf("%s.json", cl.Id))
 	data, err := json.MarshalIndent(cl, "", "  ")
 	if err != nil {
 		fmt.Printf("[-] Failed to serialize client %s: %v\n", cl.Id, err)
