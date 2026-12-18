@@ -16,18 +16,17 @@
 // by hand for every subsequent send/mailbox/connect. KnownPeers fixes that by
 // recording a peer ID the moment it is seen, from any direction, and by also
 // surfacing the peers already persisted in the loaded identity's session map
-// and every alias in the global contacts book.
+// and every alias in the active profile contacts book.
 package registry
 
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/erfanheydarzade/NexTalk/internal/contacts"
+	"github.com/erfanheydarzade/NexTalk/internal/idmatch"
 	"github.com/erfanheydarzade/NexTalk/internal/mailbox"
 	"github.com/erfanheydarzade/NexTalk/internal/ui"
 )
@@ -147,25 +146,11 @@ func (s *State) PeerCandidates() []string {
 }
 
 // IdentityCandidates returns the local identities that `load <id>` accepts: the
-// base names of every "<peerID>.json" profile in the current working directory.
-// client.SaveClient writes these as bare relative paths, so the CWD is the whole
-// keystore. contacts.json is excluded — it's the address book, not an identity.
+// base names of every "<peerID>.json" identity file in the active data directory
+// (the working directory unless a profile is active). contacts.json and the
+// dotted per-identity stores are excluded — they are not identities.
 func (s *State) IdentityCandidates() []string {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		return nil
-	}
-
-	set := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
-			continue
-		}
-		if id := strings.TrimSuffix(e.Name(), ".json"); id != "" && id != "contacts" {
-			set[id] = true
-		}
-	}
-	return sortedKeys(set)
+	return idmatch.LocalIdentities()
 }
 
 // ResolvePeer turns whatever the user typed into a full peer ID.
@@ -196,29 +181,22 @@ func (s *State) ResolvePeer(input string) (string, error) {
 
 	// Aliases are excluded from prefix matching on purpose: prefix-matching a
 	// human-chosen name against IDs would make ambiguity errors confusing.
+	// idmatch applies exact > unique prefix (>= idmatch.MinPrefix chars) >
+	// ambiguous error > literal pass-through, identically to the unified shell.
 	known := s.peerIDs()
-	if known[input] {
-		return input, nil
-	}
-
-	var matches []string
+	ids := make([]string, 0, len(known))
 	for id := range known {
-		if strings.HasPrefix(id, input) {
-			matches = append(matches, id)
-		}
+		ids = append(ids, id)
 	}
-
-	switch len(matches) {
-	case 0:
-		// Unknown to us — treat as a literal full ID so a fresh peer can be
-		// contacted before any session or mailbox entry exists.
-		return input, nil
-	case 1:
-		return matches[0], nil
-	default:
-		sort.Strings(matches)
-		return "", &AmbiguousPeerError{Input: input, Matches: matches}
+	id, _, err := idmatch.Resolve(input, ids)
+	var amb *idmatch.AmbiguousError
+	if errors.As(err, &amb) {
+		return "", &AmbiguousPeerError{Input: amb.Input, Matches: amb.Matches}
 	}
+	if err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // PrintPeers lists everything Tab will complete in a <peer> slot. hint names

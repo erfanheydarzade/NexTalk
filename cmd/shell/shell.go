@@ -53,6 +53,7 @@ func printMainMenu(entries []registry.Entry) {
 // with exit codes instead of an interactive loop.
 func RunGUI(api *core.Engine, cfg config.Config) {
 	session := shellcmd.NewSession()
+	initSessionProfile(session)
 	runUnified(api, cfg, session, buildRegistry())
 }
 

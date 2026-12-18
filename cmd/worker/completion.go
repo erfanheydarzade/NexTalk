@@ -5,49 +5,15 @@
 package worker
 
 import (
-	"os"
-	"sort"
 	"strings"
 
+	"github.com/erfanheydarzade/NexTalk/internal/idmatch"
 	"github.com/spf13/cobra"
 )
 
-// storeFileSuffixes are per-identity data files that must never be mistaken
-// for loadable <id>.json identities.
-var storeFileSuffixes = []string{
-	".mailbox", ".contexts", ".policies", ".deliveries",
-}
-
-// localIDCandidates lists loadable identity names: every <id>.json in the
-// working directory except the per-identity stores and the global contacts.
-func localIDCandidates() []string {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		name := strings.TrimSuffix(e.Name(), ".json")
-		if name == "contacts" {
-			continue
-		}
-		skip := false
-		for _, suffix := range storeFileSuffixes {
-			if strings.HasSuffix(name, suffix) {
-				skip = true
-				break
-			}
-		}
-		if !skip {
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
+// localIDCandidates lists loadable identity names from the active data
+// directory (see idmatch.LocalIdentities).
+func localIDCandidates() []string { return idmatch.LocalIdentities() }
 
 // completeLocalID backs cobra flag completion for `-i/--id`: Tab offers the
 // local identities available to load.

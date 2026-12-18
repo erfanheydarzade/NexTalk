@@ -11,7 +11,7 @@ import (
 func (c *Command) listCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "list",
-		Short:   "List all contacts in the global contacts book",
+		Short:   "List all contacts in the active profile contacts book",
 		Aliases: []string{"ls"},
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

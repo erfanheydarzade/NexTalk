@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/erfanheydarzade/NexTalk/internal/binstore"
+	"github.com/erfanheydarzade/NexTalk/internal/datadir"
 	"github.com/erfanheydarzade/nanopack"
 )
 
@@ -385,7 +386,7 @@ func (s *FileContextStore) load(legacyContextsFile, legacyPoliciesFile string) e
 
 	// Legacy migration from the original JSON layout.
 	if !ctxLoaded {
-		if data, err := os.ReadFile(legacyContextsFile); err == nil {
+		if data, err := os.ReadFile(datadir.Path(legacyContextsFile)); err == nil {
 			var raw []struct {
 				ContextID       string `json:"context_id"`
 				DisplayName     string `json:"display_name"`
@@ -411,7 +412,7 @@ func (s *FileContextStore) load(legacyContextsFile, legacyPoliciesFile string) e
 		}
 	}
 	if !polLoaded {
-		if data, err := os.ReadFile(legacyPoliciesFile); err == nil {
+		if data, err := os.ReadFile(datadir.Path(legacyPoliciesFile)); err == nil {
 			var raw []struct {
 				ContextID string `json:"context_id"`
 				Recipient string `json:"recipient"`
@@ -598,7 +599,7 @@ func NewFileDeliveryStore(deliveriesFile string) (*FileDeliveryStore, error) {
 		return nil, fmt.Errorf("read %s: %w", s.deliveriesFile, err)
 	}
 
-	if data, err := os.ReadFile(deliveriesFile); err == nil {
+	if data, err := os.ReadFile(datadir.Path(deliveriesFile)); err == nil {
 		var raw []struct {
 			DeliveryID string `json:"delivery_id"`
 			MessageID  string `json:"message_id"`

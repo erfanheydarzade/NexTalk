@@ -11,10 +11,10 @@ import (
 
 // Command bundles state shared by every `contacts` subcommand.
 //
-// Contacts are a global address book (internal/contacts), independent of
-// any client profile — so, unlike cmd/proxy or cmd/worker, this command
-// needs no *core.Engine and no loaded client to operate. Each subcommand
-// loads the store fresh, mutates it, and saves it back.
+// Contacts live in the active profile's address book (or the historical
+// working-directory store when no profile is active). They are independent
+// of a loaded identity, so this command needs no *core.Engine. Each
+// subcommand loads the store fresh, mutates it, and saves it back.
 type Command struct{}
 
 // Register mounts `nextalk contacts` and its subcommands onto parent.
@@ -23,7 +23,7 @@ func Register(parent *cobra.Command) {
 
 	root := &cobra.Command{
 		Use:   "contacts",
-		Short: "Manage the global contacts book (no active client required)",
+		Short: "Manage this profile's contacts book (no active client required)",
 	}
 
 	root.AddCommand(
@@ -40,7 +40,7 @@ func Register(parent *cobra.Command) {
 
 // ── helpers shared by subcommands ────────────────────────────────────────────
 
-// store loads the global contacts book from disk.
+// store loads the active profile contacts book from disk.
 func (c *Command) store() (*contacts.Store, error) {
 	return contacts.Load()
 }
