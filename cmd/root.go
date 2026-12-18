@@ -3,6 +3,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	cmdcontact "github.com/erfanheydarzade/NexTalk/cmd/contacts"
 	cmdgui "github.com/erfanheydarzade/NexTalk/cmd/shell"
@@ -10,15 +11,38 @@ import (
 	"github.com/erfanheydarzade/NexTalk/core"
 	"github.com/erfanheydarzade/NexTalk/internal/buildinfo"
 	"github.com/erfanheydarzade/NexTalk/internal/config"
+	"github.com/erfanheydarzade/NexTalk/internal/profile"
 	"github.com/erfanheydarzade/NexTalk/internal/registry"
 	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 )
 
+// profileFlag is the persistent --profile flag value.
+var profileFlag string
+
 var rootCmd = &cobra.Command{
 	Use:     "nextalk",
 	Short:   "NexTalk CLI",
 	Version: buildinfo.Version,
+	// Every command, interactive or one-shot, runs inside one profile (or in
+	// legacy working-directory mode when none is configured). The profile
+	// decides where identity keys, chats and contacts are read and written.
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		switch cmd.Name() {
+		case "version", "help", "completion", "__complete", "__completeNoDesc":
+			return nil
+		}
+		m, err := profile.DefaultManager()
+		if err != nil {
+			// No usable config dir: only an explicit profile request fails.
+			if profileFlag != "" || os.Getenv(profile.EnvProfile) != "" {
+				return err
+			}
+			return nil
+		}
+		_, err = profile.Activate(m, profileFlag)
+		return err
+	},
 }
 
 var versionCmd = &cobra.Command{
@@ -51,11 +75,13 @@ func init() {
 
 	cmdgui.Register(rootCmd, engine)
 
-	// Contacts are a global address book (internal/contacts), independent of
-	// any client profile, so registering them needs no engine/active client.
+	// Contacts are stored through the active data directory, so each profile
+	// gets its own address book. Registration itself needs no active identity.
 	cmdcontact.Register(rootCmd)
 
 	rootCmd.AddCommand(versionCmd)
+	rootCmd.PersistentFlags().StringVar(&profileFlag, "profile", "",
+		"profile to use for this run (default: $NEXTALK_PROFILE, then the stored startup profile)")
 
 	// No subcommand given (e.g. the exe was double-clicked from Explorer
 	// instead of run via `nextalk shell`) -> just launch the interactive
