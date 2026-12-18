@@ -33,6 +33,12 @@ const (
 	// ArgThread is anything `mailbox` accepts: a peer, a contacts alias, a
 	// group context ID, or a group display name.
 	ArgThread
+	// ArgContact is a contacts-book alias (contact remove/info/note/rename).
+	ArgContact
+	// ArgTransport is an installed transport ID.
+	ArgTransport
+	// ArgFile is a local file path.
+	ArgFile
 )
 
 // CommandSpec describes one command inside a transport sub-shell: its name, any

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/erfanheydarzade/NexTalk/internal/idmatch"
 	"github.com/erfanheydarzade/NexTalk/internal/registry"
 
 	"github.com/erfanheydarzade/NexTalk/internal/buildinfo"
@@ -101,12 +102,37 @@ func relayAndTicket(ctx *shellcmd.Context) (string, []string, error) {
 // identityOrSession resolves `id` with session fallback.
 func identityOrSession(ctx *shellcmd.Context) (string, error) {
 	if id := ctx.Get("id"); id != "" {
-		return id, nil
+		return transportops.ResolveIdentity(id)
 	}
 	if ctx.Session != nil && ctx.Session.Identity != "" {
 		return ctx.Session.Identity, nil
 	}
 	return "", fmt.Errorf("no identity: use `use identity <id>` first")
+}
+
+// resolvePeerFor expands a typed peer (alias, full ID, or unique prefix) using
+// the peers known to identity, which may differ from the session identity
+// when the `id` parameter is typed.
+func resolvePeerFor(ctx *shellcmd.Context, identity, input string) (string, error) {
+	s := ctx.Session
+	if s == nil {
+		s = shellcmd.NewSession()
+	}
+	if identity != "" && identity != s.Identity {
+		cp := *s
+		cp.Identity = identity
+		s = &cp
+	}
+	return resolvePeer(s, input)
+}
+
+// resolvePeerParam resolves an optional peer-valued parameter such as `to`.
+func resolvePeerParam(ctx *shellcmd.Context, identity, name string) (string, error) {
+	v := ctx.Get(name)
+	if v == "" {
+		return "", nil
+	}
+	return resolvePeerFor(ctx, identity, v)
 }
 
 // buildRegistry assembles the full unified command tree.
@@ -159,6 +185,12 @@ func buildRegistry() *shellcmd.Registry {
 			return err
 		}
 		identity := ctx.Get("identity")
+		if identity != "" {
+			var rerr error
+			if identity, rerr = transportops.ResolveIdentity(identity); rerr != nil {
+				return rerr
+			}
+		}
 		if identity == "" && ctx.Bool("register") {
 			if ctx.Session == nil || ctx.Session.Identity == "" {
 				return fmt.Errorf("no identity: use `use identity <id>` first or pass --identity")
@@ -277,8 +309,12 @@ func buildRegistry() *shellcmd.Registry {
 		if err != nil {
 			return err
 		}
+		to, err := resolvePeerParam(ctx, "", "to")
+		if err != nil {
+			return err
+		}
 		return transportops.SendFrame(depsFor(ctx), transportops.SendFrameParams{
-			TransportID: id, Peer: ctx.Get("to"),
+			TransportID: id, Peer: to,
 			MailboxID: ctx.Get("mailbox"), ShardURL: ctx.Get("shard"), File: ctx.Get("file"),
 		})
 	}))
@@ -316,7 +352,11 @@ func buildRegistry() *shellcmd.Registry {
 		if err != nil {
 			return err
 		}
-		return transportops.FilerelayResolve(depsFor(ctx), id, ctx.Get("to"), ctx.Get("router"))
+		to, err := resolvePeerParam(ctx, "", "to")
+		if err != nil {
+			return err
+		}
+		return transportops.FilerelayResolve(depsFor(ctx), id, to, ctx.Get("router"))
 	}))
 
 	// ---- xfer group ----
@@ -342,7 +382,11 @@ func buildRegistry() *shellcmd.Registry {
 			if err != nil {
 				return err
 			}
-			if ctx.Get("to") == "" {
+			to, err := resolvePeerParam(ctx, identity, "to")
+			if err != nil {
+				return err
+			}
+			if to == "" {
 				return fmt.Errorf("missing to (recipient peer ID)")
 			}
 			chunkSize := 32768
@@ -352,7 +396,7 @@ func buildRegistry() *shellcmd.Registry {
 				}
 			}
 			return transportops.XferSend(depsFor(ctx), transportops.XferSendParams{
-				TransportID: id, Identity: identity, Peer: ctx.Get("to"),
+				TransportID: id, Identity: identity, Peer: to,
 				MailboxID: ctx.Get("mailbox"), ShardURL: ctx.Get("shard"),
 				File: ctx.Get("file"), ChunkSize: chunkSize,
 			})
@@ -388,8 +432,12 @@ func buildRegistry() *shellcmd.Registry {
 				// Bare positional ticket: `xfer recv BgEB... -o out`.
 				ticket = args[0]
 			}
+			from, err := resolvePeerParam(ctx, identity, "from")
+			if err != nil {
+				return err
+			}
 			return transportops.XferRecv(depsFor(ctx), transportops.XferRecvParams{
-				TransportID: id, Identity: identity, Peer: ctx.Get("from"),
+				TransportID: id, Identity: identity, Peer: from,
 				TicketB64: ticket, TransferID: ctx.Get("transfer"),
 				MailboxID: ctx.Get("mailbox"), Secret: ctx.Get("secret"),
 				ShardURL: ctx.Get("shard"), ManifestB64: ctx.Get("manifest"), Out: ctx.Get("out"),
@@ -546,12 +594,16 @@ func buildRegistry() *shellcmd.Registry {
 			if err != nil {
 				return err
 			}
+			peer, err := resolvePeerFor(ctx, identity, ctx.Args[0])
+			if err != nil {
+				return err
+			}
 			text := ""
 			if len(ctx.Args) > 1 {
 				text = joinWords(ctx.Args[1:])
 			}
 			return transportops.MessageSend(depsFor(ctx), transportops.MessageSendParams{
-				TransportID: via, Identity: identity, Peer: ctx.Args[0],
+				TransportID: via, Identity: identity, Peer: peer,
 				Text: text, TicketB64: ctx.Get("ticket"),
 				MailboxID: ctx.Get("mailbox"), ShardURL: ctx.Get("shard"),
 			})
@@ -582,8 +634,12 @@ func buildRegistry() *shellcmd.Registry {
 			if err != nil {
 				return err
 			}
+			peer, err := resolvePeerFor(ctx, identity, ctx.Args[0])
+			if err != nil {
+				return err
+			}
 			return transportops.PeerConnect(depsFor(ctx), transportops.PeerConnectParams{
-				TransportID: via, Identity: identity, Peer: ctx.Args[0],
+				TransportID: via, Identity: identity, Peer: peer,
 				MailboxID: ctx.Get("mailbox"), ShardURL: ctx.Get("shard"),
 			})
 		},
@@ -601,29 +657,32 @@ func buildRegistry() *shellcmd.Registry {
 			if len(ctx.Args) < 1 {
 				return fmt.Errorf("usage: peer address <peer> mailbox <hex> shard <url>")
 			}
+			peer, err := resolvePeerFor(ctx, "", ctx.Args[0])
+			if err != nil {
+				return err
+			}
 			return transportops.PeerRecord(depsFor(ctx), transportops.PeerRecordParams{
-				Peer: ctx.Args[0], MailboxID: ctx.Get("mailbox"), ShardURL: ctx.Get("shard"),
+				Peer: peer, MailboxID: ctx.Get("mailbox"), ShardURL: ctx.Get("shard"),
 			})
 		},
 	})
 	submit("peer list", &shellcmd.Command{
-		Name: "list", Short: "List every peer ID this session knows",
+		Name: "list", Short: "List peer IDs known to this profile and shell session",
 		Flags: []shellcmd.Flag{
 			{Name: "json", Usage: "Machine-readable JSON on stdout", IsBool: true},
 		},
 		Run: func(ctx *shellcmd.Context) error {
 			d := depsFor(ctx)
-			peers := []string{}
+			peers := peerIDs(ctx.Session)
 			addrs := map[string]shellcmd.PeerAddr{}
 			if ctx.Session != nil {
-				peers = append([]string{}, ctx.Session.Peers...)
 				addrs = ctx.Session.PeerMailboxes
 			}
 			if d.JSON {
 				return d.JSONOut(map[string]any{"peers": peers})
 			}
 			if len(peers) == 0 {
-				d.Human("No peers yet. `peer connect <id>` or poll to learn some.")
+				d.Human("No known peers yet. `peer connect <id>` or poll to learn some.")
 				return nil
 			}
 			for _, p := range peers {
@@ -885,9 +944,14 @@ func buildRegistry() *shellcmd.Registry {
 			if transfers == nil {
 				transfers = []shellcmd.TransferRef{}
 			}
+			prof := ""
+			if ctx.Session != nil {
+				prof = ctx.Session.Profile
+			}
 			if d.JSON {
 				return d.JSONOut(map[string]any{
 					"identity": id, "relay": relay, "transfers": transfers,
+					"profile": prof, "data_dir": activeDataDir(),
 				})
 			}
 			if ctx.Session != nil {
@@ -898,6 +962,9 @@ func buildRegistry() *shellcmd.Registry {
 				d.Human("")
 				d.Human("Relay:")
 				d.Human("  %s", relay)
+			}
+			if prof != "" {
+				d.Human("Profile: %s (%s)", prof, activeDataDir())
 			}
 			d.Human("")
 			d.Human("Active transfers:")
@@ -1064,7 +1131,52 @@ func buildRegistry() *shellcmd.Registry {
 			return errExitShell
 		},
 	})
+	registerProfileCommands(submit)
+	annotateArgs(r)
 	return r
+}
+
+// annotateArgs declares the completion kind of positional slots that the
+// command definitions above leave undeclared, so Tab completes installed
+// transports and contact aliases instead of staying silent.
+func annotateArgs(r *shellcmd.Registry) {
+	set := func(path string, variadic registry.ArgKind, kinds ...registry.ArgKind) {
+		if cmd, _, _ := r.Resolve(strings.Fields(path)); cmd != nil {
+			cmd.Args, cmd.Variadic = kinds, variadic
+		}
+	}
+	T, C, X := registry.ArgTransport, registry.ArgContact, registry.ArgText
+	for _, p := range []string{
+		"transport remove", "transport enable", "transport disable", "transport status",
+		"transport attach", "transport detach", "transport poll", "transport send-frame",
+		"transport register-identity", "transport xfer-register", "transport resolve",
+		"xfer send", "xfer resume", "xfer cancel", "relay ping", "relay info",
+	} {
+		set(p, X, T)
+	}
+	set("transport config", X, T, X)
+	set("xfer recv", X, T, X)
+	for _, p := range []string{"contact remove", "contact info"} {
+		set(p, X, C)
+	}
+	set("contact note", X, C)
+	set("contact rename", X, C)
+	if cmd, _, _ := r.Resolve([]string{"use"}); cmd != nil {
+		cmd.Complete = completeUse
+	}
+}
+
+// completeUse completes `use identity <id>` and `use relay <transport>`.
+func completeUse(s *shellcmd.Session, typed []string, argIndex int, fragment string) []string {
+	switch {
+	case argIndex == 0:
+		return []string{"identity", "relay"}
+	case argIndex == 1 && len(typed) > 0 && typed[0] == "identity":
+		return idmatch.LocalIdentities()
+	case argIndex == 1 && len(typed) > 0 && typed[0] == "relay":
+		return transportCandidates(s)
+	}
+	return nil
 }
 
 // printTopHelp lists every command group with one-line summaries,
@@ -1088,6 +1200,9 @@ func printTopHelp(d *transportops.Deps) {
 			{"message", "Send E2E messages through the active relay", "💬"},
 			{"mailbox", "Read conversation history", "📥"},
 			{"contact", "Address book (add/remove/list/info/note/rename)", "📇"},
+		}},
+		{"👥 Profiles & defaults", []item{
+			{"profile", "Separate data per user (create/use/list/import) + saved defaults", "🗂"},
 		}},
 		{"📦 Transports & files", []item{
 			{"transport", "Manage runtime transport modules (list/install/poll/...)", "🔌"},

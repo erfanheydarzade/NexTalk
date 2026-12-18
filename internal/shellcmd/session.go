@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/erfanheydarzade/NexTalk/internal/profile"
 	"github.com/erfanheydarzade/NexTalk/internal/ui"
 )
 
@@ -43,6 +44,13 @@ type Session struct {
 	// unguessable from the peer key). Consulted by auto-replies and sends
 	// before falling back to pubkey routing. Populated by `peer address`.
 	PeerMailboxes map[string]PeerAddr
+	// Profile is the active profile name ("" in legacy working-directory
+	// mode). Settings holds that profile's non-secret defaults; Manager is
+	// the profile root they came from. All three are nil/empty without a
+	// profile, which keeps the pre-profile behaviour.
+	Profile  string
+	Settings *profile.Settings
+	Manager  *profile.Manager
 }
 
 // PeerAddr is one peer's explicit relay address.

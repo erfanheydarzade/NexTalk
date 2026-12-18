@@ -66,10 +66,20 @@ func execute(reg *shellcmd.Registry, session *shellcmd.Session, line string, std
 			return nil
 		}
 	}
-	positional, values, err := shellcmd.Parse(rest, cmd.Flags)
+	// Profile defaults fill only parameters that were not typed. They go in
+	// as the parse defaults, so a typed value always wins and a required
+	// parameter with a saved default is satisfied.
+	var defaults map[string]string
+	spec := cmd.Flags
+	if session != nil && session.Settings != nil {
+		defaults = session.Settings.Effective(strings.Join(path, " "))
+		spec = shellcmd.ApplyDefaults(cmd.Flags, defaults)
+	}
+	positional, values, err := shellcmd.Parse(rest, spec)
 	if err != nil {
 		return fmt.Errorf("%s: %v", strings.Join(path, " "), err)
 	}
+	shellcmd.ApplyBoolDefaults(cmd.Flags, defaults, values, rest)
 	if v, ok := values["help"]; ok && (v == "true" || v == "1") {
 		fmt.Fprintln(stderr, shellcmd.HelpText(path, cmd))
 		return nil
@@ -279,6 +289,11 @@ func printWelcomeHints(session *shellcmd.Session) {
 	fmt.Println("   " + ui.Num.Sprint("1.") + " " + ui.CodeSpan("`identity init` → create who you are (or `identity load <id>`)"))
 	fmt.Println("   " + ui.Num.Sprint("2.") + " " + ui.CodeSpan("`use relay <id>` → pick where messages travel (`transport list`)"))
 	fmt.Println("   " + ui.Num.Sprint("3.") + " " + ui.CodeSpan("`transport register-identity --router <url>` (once), then `peer connect <peer>` → handshake, `message send <peer> hi`"))
+	if session.Profile != "" {
+		fmt.Println("  " + ui.Comment.Sprint("Profile ") + ui.Code.Sprint(session.Profile) + ui.Comment.Sprint(" — your keys, chats, contacts and defaults are kept separate. ") + ui.Code.Sprint("profile list") + ui.Comment.Sprint(" to switch."))
+	} else {
+		fmt.Println("  " + ui.Comment.Sprint("Sharing this PC? ") + ui.Code.Sprint("profile create <name> use") + ui.Comment.Sprint(" gives you your own keys, chats and settings."))
+	}
 	fmt.Println("  " + ui.Comment.Sprint("New here? run ") + ui.Code.Sprint("quickstart") +
 		ui.Comment.Sprint(" for the full 5-step tour · lost? run ") + ui.Code.Sprint("help") + ui.Comment.Sprint("."))
 	fmt.Println()
