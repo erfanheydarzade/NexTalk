@@ -21,7 +21,7 @@ NexTalk establishes a secure, forward-secret session between two peers using a h
 
 ```
 cmd/
-  contacts/        → Global contacts management (add, remove, rename, note, info, list)
+  contacts/        → Profile-local contacts management (add, remove, rename, note, info, list)
   nextalk/          → Binary entry point (main.go)
   nextalk-wasm/     → WebAssembly build target (main.go + build.sh/build.bat)
   offline/          → Cobra subcommands: init, offer, accept, finish, encrypt, decrypt, run
@@ -552,7 +552,7 @@ BOB=$(./nextalk offline init | jq -r '.id')
 
 ## CLI Usage — Contacts
 
-The global address book is independent of any identity or transport. Contacts map friendly names to raw peer IDs, so you can pass `alice` anywhere a peer ID is expected.
+The contacts book is independent of any loaded identity, but belongs to the active NexTalk profile. Different profiles keep separate aliases; without a profile, the historical working-directory store is used. Contacts map friendly names to raw peer IDs, so you can pass `alice` anywhere a peer ID is expected.
 
 Mutation commands (`add`, `remove`, `rename`, `note`) emit JSON confirmation. Read commands (`info`, `list`) print structured output.
 

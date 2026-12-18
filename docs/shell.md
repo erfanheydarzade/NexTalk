@@ -18,6 +18,14 @@ the two frontends.
   which relay you use (`use relay filerelay`). Commands fall back to the
   session instead of demanding `-i`/`--via` every time. `context` shows the
   session; nothing secret is ever written to disk for it.
+- **Profiles.** A profile is a local environment, not a cryptographic identity.
+  It owns its identity keys, mailboxes, contacts and non-secret defaults.
+  Profiles are stored below the OS user's config directory (`nextalk`), or
+  `$NEXTALK_HOME` when set. Different OS accounts are isolated by the OS;
+  named profiles separate people sharing one OS account.
+- **Short IDs.** Peer and local identity slots accept exact IDs or an unambiguous
+  case-sensitive prefix of at least four characters. Tab completes from known
+  peers and local identities. Ambiguous prefixes are rejected, never guessed.
 - **Commands are modular.** Each command self-registers with a name,
   aliases, description, arguments, flags, and handler
   (`internal/shellcmd`, `cmd/shell/commands.go`) — there is no giant
@@ -62,12 +70,59 @@ read_secret: ********
   entry containing the value... (the command line itself is still recorded;
   pass secrets via prompt, not flags, when that matters).
 
+## Profiles and saved defaults
+
+`--profile <name>` selects a profile for one CLI invocation; otherwise
+`NEXTALK_PROFILE` wins over the saved startup profile. With no selected or
+saved profile, NexTalk preserves the legacy working-directory layout.
+
+```text
+profile create alice use       # create and switch now
+identity init                  # this key belongs to alice
+profile remember               # remember current identity and relay
+profile startup alice          # use alice on future launches
+profile list
+profile use bob                # switch; identity and learned peers reset
+profile import                 # copy old CWD data into the active profile
+```
+
+`profile import` copies recognized identity, mailbox, context, delivery and
+contacts files from the current working directory (or `from <dir>`). It never
+deletes the originals or overwrites files already in the profile. `profile
+delete <name>` only removes an empty profile; move or remove its data yourself
+before deleting it. One process uses one active profile at a time.
+
+Repeated non-secret parameters can be saved as defaults:
+
+```text
+profile default set via filerelay
+profile default set shard https://shard.example
+profile default set via backup-relay command "message send"
+profile default list
+profile default unset shard
+```
+
+Precedence is: explicitly typed value, command-specific default, profile-wide
+default, then the command's built-in/session fallback. Secrets, passwords,
+tokens, tickets, file paths, peer recipients (`to`/`from`) and local identity
+selectors (`id`/`identity`) are refused
+because profile settings are plain JSON and a saved recipient could route a
+message to the wrong peer. For a boolean default set to true, type e.g. `json
+false` on a command to override it explicitly.
+
+Contacts, identities, mailboxes and conversation metadata are profile-local.
+Installed transports and their configuration remain shared by profiles under
+the same OS account (they are not copied when switching profiles).
+
 ## Command reference
 
-Flags use `--name value`, `--name=value`, or `-n value`; booleans are bare
-(`--json`). `--help` after any command shows its full usage. `[transport]`
-positionals fall back to the session relay; `-i/--id` falls back to the
-session identity.
+Inside the unified shell, named parameters are words without dashes, e.g.
+`xfer send to bob file ./movie.mp4 json`; boolean parameters are bare words
+(`json`). A boolean profile default can be explicitly overridden with
+`json false`. This shell syntax is separate from the one-shot Cobra CLI's
+`--name value` syntax. `help` after any command shows its full usage.
+`[transport]` positionals fall back to the session relay; `id <value>` falls
+back to the session identity when omitted.
 
 ### Transport management (`transport ...`)
 
@@ -83,21 +138,21 @@ Same operations as `nextalk transport ...`:
 | `transport enable\|disable <id>` | flip the enabled flag (disable stops) |
 | `transport status [id]` | one transport, or every running one |
 | `transport config <id> <json>` | opaque config blob for next start |
-| `transport attach --mailbox M --secret S --shard U [--router R]` | subscribe a mailbox (secret prompts hidden) |
-| `transport detach --mailbox M` | unsubscribe (confirms) |
+| `transport attach mailbox M secret S shard U [router R]` | subscribe a mailbox (secret prompts hidden) |
+| `transport detach mailbox M` | unsubscribe (confirms) |
 | `transport poll [--mailbox M] [--limit N] [--format human\|json]` | fetch + dispatch (decrypt + store, like worker listen) |
 | `transport send-frame [--to P \| --mailbox M --shard U] -f frame.bin` | deliver a pre-encrypted frame |
-| `transport register [--router U]` | mint a mailbox for the active identity (tag derived internally; secret redacted; `--show-secrets` reveals) |
-| `transport resolve --to P --router U` | recipient pubkey → mailbox + shard |
+| `transport register [router U]` | mint a mailbox for the active identity (tag derived internally; secret redacted; `--show-secrets` reveals) |
+| `transport resolve to P router U` | recipient pubkey → mailbox + shard |
 
 ### File transfers (`xfer ...`)
 
 | Command | Does |
 |---|---|
-| `xfer send --to PEER -f FILE [--mailbox M --shard U] [--chunk-size N]` | encrypt + upload + seal; prints ID + ticket; records the session transfer (`upload` alias) |
+| `xfer send to PEER file FILE [mailbox M shard U] [chunk-size N]` | encrypt + upload + seal; prints ID + ticket; records the session transfer (`upload` alias) |
 | `xfer recv (--ticket B64 \| --transfer H --mailbox M --secret S --manifest B64) -o OUT [--from PEER]` | resume-check, download, verify, decrypt (`download` alias) |
 | `xfer resume --transfer H [--ticket B64 --shard U \| --mailbox M --secret S]` | progress + missing ranges, no download |
-| `xfer cancel --transfer H --mailbox M [--secret S]` | abort (mailbox owner only; confirms; tickets never cancel) |
+| `xfer cancel transfer H mailbox M [secret S]` | abort (mailbox owner only; confirms; tickets never cancel) |
 | `xfer inspect <ticket>` | decode a ticket offline: who/what/where (secret redacted unless enabled) |
 | `xfer list` | transfers created this session |
 
@@ -113,10 +168,10 @@ Same operations as `nextalk transport ...`:
 
 | Command | Does |
 |---|---|
-| `message send <peer> <text...> [--ticket T] [--via id] [--mailbox M --shard U]` | encrypt + deliver; `--ticket` appends a transfer ticket as its own line; `--mailbox/--shard` address the recipient explicitly (required on address-shared relays like filerelay) |
-| `peer connect <peer> [--via id] [--mailbox M --shard U]` | send a handshake offer (peer answers on poll; poll again to finish) |
-| `peer address <peer> --mailbox M --shard U` | record a peer's explicit relay address so offers/answers/messages route without per-command flags |
-| `peer list` | peers learned this session (with recorded addresses) |
+| `message send <peer> <text...> [ticket T] [via id] [mailbox M shard U]` | encrypt + deliver; `--ticket` appends a transfer ticket as its own line; `--mailbox/--shard` address the recipient explicitly (required on address-shared relays like filerelay) |
+| `peer connect <peer> [via id] [mailbox M shard U]` | send a handshake offer (peer answers on poll; poll again to finish) |
+| `peer address <peer> mailbox M shard U` | record a peer's explicit relay address so offers/answers/messages route without per-command flags |
+| `peer list` | peers known to this profile/session (with recorded addresses) |
 | `mailbox [thread]` | list threads, or read one (prefixes accepted) |
 
 ### Identity, contacts, session
