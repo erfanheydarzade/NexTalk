@@ -2,12 +2,9 @@ package transportops
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 
 	Client "github.com/erfanheydarzade/NexTalk/client"
+	"github.com/erfanheydarzade/NexTalk/internal/idmatch"
 )
 
 // IdentityInit creates a fresh identity, persists it, and selects it.
@@ -32,6 +29,10 @@ func IdentityInit(d *Deps) error {
 
 // IdentityLoad loads an existing identity and selects it.
 func IdentityLoad(d *Deps, id string) error {
+	id, rerr := ResolveIdentity(id)
+	if rerr != nil {
+		return fmt.Errorf("load identity: %w", rerr)
+	}
 	cl, err := Client.LoadClient(id)
 	if err != nil {
 		return fmt.Errorf("load identity: %w", err)
@@ -46,23 +47,23 @@ func IdentityLoad(d *Deps, id string) error {
 	return nil
 }
 
-// IdentityList lists local <id>.json profiles in the working directory.
-func IdentityList(d *Deps) error {
-	matches, err := filepath.Glob("*.json")
+// ResolveIdentity expands a typed identity (exact ID or unique prefix of at
+// least idmatch.MinPrefix characters) to a full local identity ID. Unlike
+// peers, an identity must exist locally, so unknown input is an error.
+func ResolveIdentity(input string) (string, error) {
+	id, literal, err := idmatch.Resolve(input, idmatch.LocalIdentities())
 	if err != nil {
-		return err
+		return "", err
 	}
-	var ids []string
-	for _, m := range matches {
-		id := strings.TrimSuffix(filepath.Base(m), ".json")
-		if id == "contacts" {
-			continue
-		}
-		if _, err := os.Stat(m); err == nil {
-			ids = append(ids, id)
-		}
+	if literal {
+		return "", fmt.Errorf("no local identity matches %q (try `identity list`)", input)
 	}
-	sort.Strings(ids)
+	return id, nil
+}
+
+// IdentityList lists local <id>.json identities in the active data directory.
+func IdentityList(d *Deps) error {
+	ids := idmatch.LocalIdentities()
 	if d.JSON {
 		return d.JSONOut(map[string]any{"identities": ids})
 	}
@@ -83,6 +84,10 @@ func IdentityList(d *Deps) error {
 
 // IdentityUse selects the active identity without reloading anything else.
 func IdentityUse(d *Deps, id string) error {
+	id, rerr := ResolveIdentity(id)
+	if rerr != nil {
+		return fmt.Errorf("load identity: %w", rerr)
+	}
 	if _, err := Client.LoadClient(id); err != nil {
 		return fmt.Errorf("load identity: %w (try `identity list` to see local IDs)", err)
 	}

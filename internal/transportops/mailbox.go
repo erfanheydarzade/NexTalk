@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/erfanheydarzade/NexTalk/internal/idmatch"
 	"github.com/erfanheydarzade/NexTalk/internal/mailbox"
 )
 
@@ -63,16 +64,9 @@ func MailboxRead(d *Deps, identity, thread string) error {
 	if err != nil {
 		return err
 	}
-	var found *mailbox.Thread
-	for _, t := range st.List() {
-		if t.Key == thread || t.Title == thread ||
-			strings.HasPrefix(t.Key, thread) || strings.HasPrefix(t.Title, thread) {
-			found = t
-			break
-		}
-	}
-	if found == nil {
-		return fmt.Errorf("no thread %q (see `mailbox`)", thread)
+	found, err := findThread(st.List(), thread)
+	if err != nil {
+		return err
 	}
 	if d.JSON {
 		return d.JSONOut(map[string]any{"thread": found.Key, "messages": found.Messages})
@@ -86,4 +80,39 @@ func MailboxRead(d *Deps, identity, thread string) error {
 		d.Human("  [%s] %s", who, m.Body)
 	}
 	return nil
+}
+
+// findThread picks a thread by exact key/title, else by a unique prefix of at
+// least idmatch.MinPrefix characters. Several prefix matches are an error: a
+// random thread must never be opened (or marked read) on a guess.
+func findThread(threads []*mailbox.Thread, query string) (*mailbox.Thread, error) {
+	for _, t := range threads {
+		if t.Key == query || t.Title == query {
+			return t, nil
+		}
+	}
+	var matches []*mailbox.Thread
+	for _, t := range threads {
+		if strings.HasPrefix(t.Key, query) || (t.Title != "" && strings.HasPrefix(t.Title, query)) {
+			matches = append(matches, t)
+		}
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("no thread %q (see `mailbox`)", query)
+	}
+	if len([]rune(query)) < idmatch.MinPrefix {
+		return nil, &idmatch.TooShortError{Input: query, Min: idmatch.MinPrefix}
+	}
+	if len(matches) > 1 {
+		names := make([]string, len(matches))
+		for i, t := range matches {
+			names[i] = t.Title
+			if names[i] == "" {
+				names[i] = shortHex(t.Key)
+			}
+		}
+		return nil, fmt.Errorf("ambiguous thread %q matches %d threads: %s (type more characters)",
+			query, len(matches), strings.Join(names, ", "))
+	}
+	return matches[0], nil
 }
